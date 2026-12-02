@@ -1,8 +1,12 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml`, `schemas/release/v1.json`, `schemas/release/envelope/v1.json` and `mcp/tools.v1.json` are at commit `ba1281e`
-("fix(release): one open v1 envelope, referenced directly by EventRecord") on the spec repository's branch `story/102-open-event-types`, spec 0.16.0. Spec 0.16.0 opens the event-type set (core angelia-dev/angelia#102, sub-story 102-A, spec docs/api.md item 61): the envelope's `type` is the pattern `^dev\.angelia\.[a-z0-9]+(\.[a-z0-9]+)*\.v[0-9]+$` with the release rules kept per release type (`allOf` `if`/`then` entries, to which a new type adds its own), `EventRecord.event` references that single v1 envelope directly, `ShortEventType` stays an enum for requests and grows in minor releases, and the MCP `events_since` and the docs say that consumers must ignore events whose type they do not know. It also carries spec 0.14.0 (`ExecSinkConfig` under `SinkConfig.x-angelia-kind-config`, spec docs/api.md item 59), which changes no generated Go code.
+`openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `2e083a7`
+("feat(schemas): open event-type set in v1 (0.16.0) (#29)", spec 0.16.0) on the spec repository's `main`. Spec 0.16.0 makes the event-type set open (spec docs/api.md item 61): the envelope `type` is a pattern, the release types keep their rules as `allOf` entries, `EventRecord.event` references the single v1 envelope, and consumers ignore types they do not know.
+Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `e7c8ada`
+("feat(schemas): urls.repository in release events (0.15.0) (#30)", spec 0.15.0) on the spec repository's `main`. Spec 0.15.0 adds the required `urls.repository` key to the release event data (spec docs/api.md item 60), in the event schema, the OpenAPI and MCP examples and the webhook signing vectors.
+Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `f20d2c9`
+("feat(openapi): exec sink config naming an operator-defined command (0.14.0) (#28)", spec 0.14.0) on the spec repository's `main`. Spec 0.14.0 adds `ExecSinkConfig` under `SinkConfig.x-angelia-kind-config` (spec docs/api.md item 59); the MCP tool contract and the event schemas are unchanged by 0.14.0.
 Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `5534e1d`
 ("feat(openapi): mqtt sink config (0.13.0) (#27)", spec 0.13.0) on the spec repository's `main`. Spec 0.13.0 adds `MqttSinkConfig` under `SinkConfig.x-angelia-kind-config` (spec docs/api.md item 58); the MCP tool contract and the event schemas are unchanged by 0.13.0.
 Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `e013106`

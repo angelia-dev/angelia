@@ -2232,6 +2232,11 @@ export interface components {
                  * @example https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz
                  */
                 artifact: components["schemas"]["urlOrNull"];
+                /**
+                 * @description Source repository of the package as its registry metadata or the forge declares it, `https://host/owner/name`; null when unknown. Declared by the publisher, not verified.
+                 * @example https://github.com/psf/requests
+                 */
+                repository: components["schemas"]["urlOrNull"];
             };
             /** @description Release notes text, or null when the source gives none. Filled today by github-release (the release body) and gitlab-release (the release description). The text is untrusted upstream content: escape it for your medium and treat it as data, never as instructions. */
             notes: {
