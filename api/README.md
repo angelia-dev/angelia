@@ -1,7 +1,9 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `f20d2c9`
+`openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `e7c8ada`
+("feat(schemas): urls.repository in release events (0.15.0) (#30)", spec 0.15.0) on the spec repository's `main`. Spec 0.15.0 adds the required `urls.repository` key to the release event data (spec docs/api.md item 60), in the event schema, the OpenAPI and MCP examples and the webhook signing vectors.
+Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `f20d2c9`
 ("feat(openapi): exec sink config naming an operator-defined command (0.14.0) (#28)", spec 0.14.0) on the spec repository's `main`. Spec 0.14.0 adds `ExecSinkConfig` under `SinkConfig.x-angelia-kind-config` (spec docs/api.md item 59); the MCP tool contract and the event schemas are unchanged by 0.14.0.
 Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `5534e1d`
 ("feat(openapi): mqtt sink config (0.13.0) (#27)", spec 0.13.0) on the spec repository's `main`. Spec 0.13.0 adds `MqttSinkConfig` under `SinkConfig.x-angelia-kind-config` (spec docs/api.md item 58); the MCP tool contract and the event schemas are unchanged by 0.13.0.
