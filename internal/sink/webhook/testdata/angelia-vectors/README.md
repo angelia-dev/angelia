@@ -1,7 +1,7 @@
 # Angelia webhook vectors
 
 `vectors.json` is copied unchanged from the [spec repository](https://github.com/angelia-dev/spec)
-at commit `4e93bc6` ("fix(webhooks): vector bodies carry urls.repository, signatures recomputed", branch `story/84-urls-repository`; first published at `d9019f6`, #11),
+at commit `e7c8ada` ("feat(schemas): urls.repository in release events (0.15.0) (#30)", spec `main`; first published at `d9019f6`, #11),
 path `webhooks/v1/vectors.json`.
 
 - **sha256:** `d72fb8781f9a0f391d999033da11394d150cbdbbe03175949015c27345895487`

@@ -25,6 +25,7 @@ import (
 	"github.com/angelia-dev/angelia/internal/scheduler"
 	"github.com/angelia-dev/angelia/internal/secrets"
 	"github.com/angelia-dev/angelia/internal/sink"
+	execsink "github.com/angelia-dev/angelia/internal/sink/exec"
 	"github.com/angelia-dev/angelia/internal/sink/githubdispatch"
 	"github.com/angelia-dev/angelia/internal/sink/gitlabtrigger"
 	"github.com/angelia-dev/angelia/internal/sink/mqtt"
@@ -168,10 +169,17 @@ func newSource(cfg *config.Config, name, kind string, hc *http.Client, log *slog
 		return gitlabrelease.New(base, c, opts...)
 	case oci.Kind:
 		// oci has no single default registry: without base_url the source
-		// fetches from the registry named in each image (anonymously);
-		// with base_url it is pinned to that origin (ADR 0037). It sends no
-		// credential yet, so it gets the plain client.
-		return oci.New(cfg.Sources[name].BaseURL, hc, oci.WithAllowHTTPHosts(cfg.HTTP.AllowHTTPHosts...))
+		// fetches from the registry named in each image, anonymously; with
+		// base_url it is pinned to that origin (ADR 0037). Its registry
+		// requests carry the registry's own short-lived token, which the
+		// credential client would overwrite, so the source gets the plain
+		// client and, when it has auth, the credential client separately:
+		// for the token realm and for a registry that asks for Basic (D44).
+		opts := []oci.Option{oci.WithAllowHTTPHosts(cfg.HTTP.AllowHTTPHosts...)}
+		if s := cfg.Sources[name]; s.BaseURL != "" && !s.Auth.IsZero() {
+			opts = append(opts, oci.WithCredentials(c))
+		}
+		return oci.New(cfg.Sources[name].BaseURL, hc, opts...)
 	case goproxy.Kind:
 		var opts []goproxy.Option
 		if log != nil {
@@ -219,7 +227,8 @@ func newNotesFiller(cfg *config.Config, hc *http.Client, res registryauth.Resolv
 // the credential of its auth (stored secrets, bound to the base URL's host)
 // or, for pypi, npm, go-proxy and maven, of token_env (github-release, github-tag and
 // gitlab-release read their token themselves, each with its own header).
-// base is the URL the source reads from.
+// base is the URL the source reads from. oci uses this client for its token
+// realm and Basic challenges only (newSource).
 func sourceClient(cfg *config.Config, name, kind, base string, hc *http.Client, res registryauth.Resolver) *http.Client {
 	a := cfg.Sources[name].Auth
 	c := registryauth.Config{Resolver: res}
@@ -310,10 +319,11 @@ func registryURL(cfg *config.Config) func(name string) string {
 // client nc: HTTP sinks through nc.HTTPClient, the mqtt sink through
 // nc.DialContext (ADR 0039) with roots, the instance pool (system roots
 // plus http.ca_file). A new built-in kind is added here and to
-// watchfile.SinkKinds (a test checks that both list the same kinds).
-func builtinSinks(cfg *config.Config, nc *netguard.Client, roots *x509.CertPool, log *slog.Logger) []sink.Sink {
+// watchfile.SinkKinds (a test checks that both list the same kinds). The
+// exec sink is added only when exec.commands defines commands (ADR 0042 §1).
+func builtinSinks(cfg *config.Config, nc *netguard.Client, roots *x509.CertPool, log *slog.Logger) ([]sink.Sink, error) {
 	hc := nc.HTTPClient()
-	return []sink.Sink{
+	sinks := []sink.Sink{
 		// http.allow_http_hosts is checked at every delivery (ADR 0023,
 		// decided question 4 and D12).
 		webhook.New(hc, webhook.Options{AllowHTTPHosts: cfg.HTTP.AllowHTTPHosts, Logger: log}),
@@ -327,6 +337,41 @@ func builtinSinks(cfg *config.Config, nc *netguard.Client, roots *x509.CertPool,
 		// Plain mqtt:// only for hosts of http.allow_http_hosts (D78).
 		mqtt.New(nc, mqtt.Options{RootCAs: roots, AllowPlaintextHosts: cfg.HTTP.AllowHTTPHosts}),
 	}
+	if len(cfg.Exec.Commands) == 0 {
+		return sinks, nil
+	}
+	cmds := make(map[string]execsink.Command, len(cfg.Exec.Commands))
+	for name, c := range cfg.Exec.Commands {
+		cmds[name] = execsink.Command{Argv: c.Argv, Dir: c.Dir, Env: c.Env, Timeout: c.Timeout, MaxConcurrent: c.MaxConcurrent}
+	}
+	s, err := execsink.New(execsink.Options{Commands: cmds, Logger: log})
+	if err != nil {
+		return nil, err
+	}
+	return append(sinks, s), nil
+}
+
+// execSinkKinds is the exec kind when exec.commands defines commands, for
+// the plugin catalogue.
+func execSinkKinds(cfg *config.Config) []string {
+	if len(cfg.Exec.Commands) == 0 {
+		return nil
+	}
+	return []string{execsink.Kind}
+}
+
+// checkExecCommands fails when the program of a command of exec.commands
+// is missing, not a regular file or not executable (ADR 0042 §2, §5):
+// config check, and serve before it starts the dispatcher role, so that a
+// node without the command fails fast.
+func checkExecCommands(cfg *config.Config) error {
+	var errs []error
+	for _, name := range cfg.Exec.CommandNames() {
+		if err := execsink.CheckCommand(cfg.Exec.Commands[name].Argv[0]); err != nil {
+			errs = append(errs, fmt.Errorf("exec.commands.%s.argv[0]: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // warnDrainBudget warns when the drain timeout (after the trace flush is
@@ -443,8 +488,15 @@ func newPipelineRoles(d pipelineDeps, withScheduler, withDispatcher bool) (pipel
 		}
 	}
 	if withDispatcher {
+		if err := checkExecCommands(d.cfg); err != nil {
+			return out, err
+		}
+		sinks, err := builtinSinks(d.cfg, client, roots, d.log)
+		if err != nil {
+			return out, err
+		}
 		reg := sink.NewRegistry()
-		for _, s := range builtinSinks(d.cfg, client, roots, d.log) {
+		for _, s := range sinks {
 			if err := reg.Register(s); err != nil {
 				return out, err
 			}
