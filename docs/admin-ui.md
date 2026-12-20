@@ -28,6 +28,9 @@ when an admin revokes it.
 | Plugins | The installed plugins. |
 | Admin | API tokens, sessions (the current one marked) and the `ui.access` list (admins only). |
 
+The footer of every page shows the instance's version (`GET /v1/version`, any role); hover it for the
+commit, the build time and the Go version.
+
 Saving a watch, a sink or a subscription is conditional: an edit sends the `ETag` it read (`If-Match`) and a
 create sends `If-None-Match: *`. If someone else saved first, or the name is taken, nothing is overwritten and
 the form keeps your input. A template preview renders on the server's built-in sample event; its output is

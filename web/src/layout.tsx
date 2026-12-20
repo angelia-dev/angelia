@@ -3,6 +3,7 @@ import { Link, Outlet } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { effectiveRole, hasRole, type Me, type UiRole } from '@/api/me'
 import { Glyph, Tape } from '@/components/brand'
+import { useServerVersion, versionLabel } from '@/api/version'
 
 export const NAV_ITEMS: { to: string; label: string; min: UiRole }[] = [
   { to: '/', label: 'Overview', min: 'viewer' },
@@ -76,6 +77,27 @@ function UserMenu({ me }: { me: Me }) {
   )
 }
 
+/** The instance's build, small and muted; nothing until it is known. */
+function VersionFooter() {
+  const { data } = useServerVersion()
+  if (!data) return null
+  const title = [
+    `Angelia ${data.version}`,
+    data.commit && `commit ${data.commit}`,
+    data.built_at && `built ${data.built_at}`,
+    data.go_version,
+  ]
+    .filter(Boolean)
+    .join(', ')
+  return (
+    <footer className="mx-auto w-full max-w-[90rem] px-4 pb-4 md:px-6">
+      <p className="font-mono text-[0.72rem] text-muted-foreground" title={title} data-testid="server-version">
+        Angelia {versionLabel(data)}
+      </p>
+    </footer>
+  )
+}
+
 export function Layout({ me }: { me: Me }) {
   return (
     <div className="flex min-h-screen flex-col">
@@ -110,6 +132,7 @@ export function Layout({ me }: { me: Me }) {
       <main className="mx-auto w-full max-w-[90rem] min-w-0 flex-1 px-4 py-6 md:px-6">
         <Outlet />
       </main>
+      <VersionFooter />
     </div>
   )
 }

@@ -1,7 +1,11 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `2e083a7`
+`openapi/angelia.v1.yaml` is at commit `70fc6c0` ("feat(openapi): GET /v1/version, the instance's build
+(spec 0.17.0)", branch `story/version-endpoint`, to be replaced by its merge commit on `main`). Spec 0.17.0 adds
+`getVersion` (`GET /v1/version`, `read`) and the `ServerVersion` schema (spec docs/api.md item 62); the MCP tool
+contract and the event schemas are unchanged by 0.17.0, and stay at commit `2e083a7` below.
+Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `2e083a7`
 ("feat(schemas): open event-type set in v1 (0.16.0) (#29)", spec 0.16.0) on the spec repository's `main`. Spec 0.16.0 makes the event-type set open (spec docs/api.md item 61): the envelope `type` is a pattern, the release types keep their rules as `allOf` entries, `EventRecord.event` references the single v1 envelope, and consumers ignore types they do not know.
 Before that, `openapi/angelia.v1.yaml`, `schemas/release/v1.json` and `mcp/tools.v1.json` are at commit `e7c8ada`
 ("feat(schemas): urls.repository in release events (0.15.0) (#30)", spec 0.15.0) on the spec repository's `main`. Spec 0.15.0 adds the required `urls.repository` key to the release event data (spec docs/api.md item 60), in the event schema, the OpenAPI and MCP examples and the webhook signing vectors.

@@ -65,6 +65,8 @@ sudo install -m 0755 angelia /usr/local/bin/angelia
 angelia version
 ```
 
+A running instance reports the same build at `GET /v1/version` (any token) and in the admin UI's footer.
+
 ## 2. Run it with SQLite
 
 You need two files: the instance configuration ([configuration.md](configuration.md)) and the watch file

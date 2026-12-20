@@ -1047,6 +1047,26 @@ type SecretWrite1 = interface{}
 // Examples: 4182
 type Seq = int64
 
+// ServerVersion The build of the instance, from `GET /v1/version`. `commit` and `built_at` are `null` when the
+// build did not record them (for example `go build` without the release flags).
+type ServerVersion struct {
+	// BuiltAt When the binary was built (RFC 3339, UTC), or `null`.
+	BuiltAt *time.Time `json:"built_at"`
+
+	// Commit The git commit the binary was built from (a full or short SHA-1 or SHA-256 hex digest), or `null`.
+	Commit *string `json:"commit"`
+
+	// GoVersion The Go toolchain the binary was built with, as `runtime.Version()` reports it (`go1.24.4`).
+	//
+	// Examples: go1.24.4
+	GoVersion string `json:"go_version"`
+
+	// Version The release version, SemVer without a leading `v` (`0.3.0`, `0.3.0-rc.4`), or `dev` for a build that is not a release.
+	//
+	// Examples: 0.3.0, 0.3.0-rc.4, dev
+	Version string `json:"version"`
+}
+
 // Session A browser session of the admin UI as the server returns it: metadata only, never the cookie
 // or its hash.
 type Session struct {
@@ -2732,6 +2752,9 @@ type ServerInterface interface {
 	// GetToken Get an API token's metadata
 	// (GET /v1/tokens/{id})
 	GetToken(w http.ResponseWriter, r *http.Request, id TokenId)
+	// GetVersion Get the instance's build version
+	// (GET /v1/version)
+	GetVersion(w http.ResponseWriter, r *http.Request)
 	// ListWatches List watches
 	// (GET /v1/watches)
 	ListWatches(w http.ResponseWriter, r *http.Request, params ListWatchesParams)
@@ -2966,6 +2989,12 @@ func (_ Unimplemented) RevokeToken(w http.ResponseWriter, r *http.Request, id To
 // GetToken Get an API token's metadata
 // (GET /v1/tokens/{id})
 func (_ Unimplemented) GetToken(w http.ResponseWriter, r *http.Request, id TokenId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetVersion Get the instance's build version
+// (GET /v1/version)
+func (_ Unimplemented) GetVersion(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4612,6 +4641,20 @@ func (siw *ServerInterfaceWrapper) GetToken(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetVersion(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVersion(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListWatches operation middleware
 func (siw *ServerInterfaceWrapper) ListWatches(w http.ResponseWriter, r *http.Request) {
 
@@ -5161,6 +5204,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/v1/me", wrapper.GetMe)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/v1/version", wrapper.GetVersion)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/sessions", wrapper.ListSessions)
 	})
 	r.Group(func(r chi.Router) {
@@ -5515,6 +5561,13 @@ type GetTokenResponseObject interface {
 	VisitGetTokenResponse(w http.ResponseWriter) error
 }
 
+type GetVersionRequestObject struct {
+}
+
+type GetVersionResponseObject interface {
+	VisitGetVersionResponse(w http.ResponseWriter) error
+}
+
 type ListWatchesRequestObject struct {
 	Params ListWatchesParams
 }
@@ -5669,6 +5722,9 @@ type StrictServerInterface interface {
 	// GetToken Get an API token's metadata
 	// (GET /v1/tokens/{id})
 	GetToken(ctx context.Context, request GetTokenRequestObject) (GetTokenResponseObject, error)
+	// GetVersion Get the instance's build version
+	// (GET /v1/version)
+	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
 	// ListWatches List watches
 	// (GET /v1/watches)
 	ListWatches(ctx context.Context, request ListWatchesRequestObject) (ListWatchesResponseObject, error)
@@ -6724,6 +6780,30 @@ func (sh *strictHandler) GetToken(w http.ResponseWriter, r *http.Request, id Tok
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetTokenResponseObject); ok {
 		if err := validResponse.VisitGetTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVersion operation middleware
+func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
+	var request GetVersionRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVersion(ctx, request.(GetVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVersionResponseObject); ok {
+		if err := validResponse.VisitGetVersionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

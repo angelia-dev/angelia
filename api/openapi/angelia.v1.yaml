@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Angelia API
-  version: 0.16.0
+  version: 0.17.0
   summary: REST API of Angelia, the self-hosted release event bus.
   description: |
     REST API of an Angelia instance: manage watches, sinks and subscriptions, read the
@@ -28,6 +28,7 @@ info:
     - The instance's admin web UI signs people in (GitHub) and authenticates their requests with a
       session cookie instead of a token, with the scope of their role. `GET /v1/me` says who is
       calling; browser sessions are listed and revoked through `/v1/sessions` (`admin`).
+    - `GET /v1/version` returns the build of the instance (version, commit, build time, Go version).
     - Watches, sinks and subscriptions carry an `ETag`; `If-Match` and `If-None-Match: *` on `PUT`
       and `DELETE` make a write conditional (`412 precondition-failed`). Without them the last
       write wins.
@@ -67,6 +68,8 @@ tags:
     description: API tokens (`ang_...`), one scope each. The secret is returned once, when the token is created.
   - name: me
     description: The caller's own principal, token or browser session.
+  - name: instance
+    description: The instance itself, such as the build it runs (read-only).
   - name: sessions
     description: Browser sessions of the admin web UI, signed in with an identity provider (GitHub).
   - name: access
@@ -1836,6 +1839,40 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /v1/version:
+    get:
+      operationId: getVersion
+      summary: Get the instance's build version
+      description: |
+        The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+        that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+        the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+        and an operator can check which release runs without shell access. Says nothing about the
+        instance's configuration or host.
+      tags: [instance]
+      security:
+        - bearerAuth: [read]
+      responses:
+        '200':
+          description: The instance's build.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerVersion'
+              examples:
+                release:
+                  $ref: '#/components/examples/ServerVersionRelease'
+                dev:
+                  $ref: '#/components/examples/ServerVersionDev'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
   /v1/sessions:
     get:
       operationId: listSessions
@@ -3026,6 +3063,35 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Ulid'
             - type: 'null'
+    ServerVersion:
+      description: |
+        The build of the instance, from `GET /v1/version`. `commit` and `built_at` are `null` when the
+        build did not record them (for example `go build` without the release flags).
+      type: object
+      required: [version, commit, built_at, go_version]
+      properties:
+        version:
+          description: The release version, SemVer without a leading `v` (`0.3.0`, `0.3.0-rc.4`), or `dev` for a build that is not a release.
+          type: string
+          maxLength: 255
+          examples: ['0.3.0', '0.3.0-rc.4', dev]
+        commit:
+          description: The git commit the binary was built from (a full or short SHA-1 or SHA-256 hex digest), or `null`.
+          oneOf:
+            - type: string
+              pattern: '^[0-9a-f]{7,64}$'
+            - type: 'null'
+        built_at:
+          description: When the binary was built (RFC 3339, UTC), or `null`.
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        go_version:
+          description: The Go toolchain the binary was built with, as `runtime.Version()` reports it (`go1.24.4`).
+          type: string
+          maxLength: 64
+          examples: [go1.24.4]
     Session:
       description: |
         A browser session of the admin UI as the server returns it: metadata only, never the cookie
@@ -4787,6 +4853,20 @@ components:
           name: Marco Mornati
           avatar_url: https://avatars.githubusercontent.com/u/139323?v=4
         session_id: 01JD0B6Q1W4E7R9T2Y5V8X0Z3A
+    ServerVersionRelease:
+      summary: A release build
+      value:
+        version: 0.3.0
+        commit: 4f2a9c1e8b7d6a5f3e2c1b0a9d8e7f6a5b4c3d2e
+        built_at: '2026-12-18T09:30:00.000Z'
+        go_version: go1.24.4
+    ServerVersionDev:
+      summary: A development build without release metadata
+      value:
+        version: dev
+        commit: null
+        built_at: null
+        go_version: go1.24.4
     AccessList:
       summary: An admin pinned by login, an editor by id, and a viewer nobody signed in as yet
       value:

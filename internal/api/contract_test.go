@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/angelia-dev/angelia/internal/buildinfo"
 	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/store"
 )
@@ -363,6 +364,11 @@ func TestContract(t *testing.T) {
 				{Host: "crates-mirror.example.com", Origin: "operator", CredentialPorts: []int{443, 8443}},
 			},
 		})
+		// The ServerVersionRelease example (spec 0.17.0).
+		o.Build = buildinfo.Info{
+			Version: "0.3.0", Commit: "4f2a9c1e8b7d6a5f3e2c1b0a9d8e7f6a5b4c3d2e",
+			BuiltAt: time.Date(2026, 12, 18, 9, 30, 0, 0, time.UTC), GoVersion: "go1.24.4",
+		}
 		// The AccessList example's entries (spec 0.9.0).
 		o.UIAccess = []config.UIAccess{
 			{GitHubUser: "mmornati", Role: "admin"}, {GitHubID: 5550001, Role: "editor"}, {GitHubUser: "octo-viewer", Role: "viewer"},
@@ -571,6 +577,9 @@ func TestContract(t *testing.T) {
 	c.sameAsExample("MeToken", v)
 	_, v = c.call("getMe", 200, "/v1/me", "", nil, "Cookie", testSessionCookie+"="+sessMe)
 	c.sameAsExample("MeSession", v)
+	_, v = c.call("getVersion", 200, "/v1/version", tokMe, nil)
+	c.sameAsExample("ServerVersionRelease", v)
+	c.call("getVersion", 401, "/v1/version", "", nil)
 	seedSessions(c)
 	e.now = time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	_, v = c.call("listSessions", 200, "/v1/sessions?include_ended=true", tokULID, nil)
