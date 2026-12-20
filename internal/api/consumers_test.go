@@ -198,7 +198,7 @@ func TestConsumerStart(t *testing.T) {
 	}
 	// Every event pruned: latest is still the head, earliest the highest
 	// pruned seq, and neither gets 410.
-	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), 100); err != nil {
+	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), time.Time{}, 100); err != nil {
 		t.Fatal(err)
 	}
 	e.must(http.StatusCreated, e.do("PUT", "/v1/consumers/early2", tokWrite, map[string]any{"start": "earliest"}))
@@ -363,7 +363,7 @@ func TestConsumerExpired(t *testing.T) {
 	e.must(http.StatusCreated, e.do("PUT", "/v1/consumers/bot", tokWrite, map[string]any{"start": "earliest"}))
 	e.must(http.StatusOK, e.do("POST", "/v1/consumers/bot/ack", tokWrite, map[string]any{"seq": kept.Seq}))
 	fresh := e.appendEvent(wid, event.TypePublished, "pypi", e.now)
-	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), 100); err != nil {
+	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), time.Time{}, 100); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.getConsumer("zero"); c.AckedSeq != 0 {

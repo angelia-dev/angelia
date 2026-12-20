@@ -20,14 +20,14 @@ import (
 // delivery that died yesterday on an event older than the cutoff is deleted in
 // this run. Keeping a longer dead-letter window needs a delivery timestamp,
 // which is a migration and not part of this function.
-func (s *Store) PruneHistory(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
-	return s.pruneHistory(ctx, before, batch, nil)
+func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int) (store.PruneResult, error) {
+	return s.pruneHistory(ctx, before, sessionsBefore, batch, nil)
 }
 
 // pruneHistory is PruneHistory with a hook. afterBatch, when not nil, runs after
 // each batch has committed and before the next one starts, so tests can run
 // writers between batches. No transaction is open while it runs.
-func (s *Store) pruneHistory(ctx context.Context, before time.Time, batch int, afterBatch func()) (store.PruneResult, error) {
+func (s *Store) pruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int, afterBatch func()) (store.PruneResult, error) {
 	batch = pruneBatchSize(batch)
 	cutoff := millis(before)
 	var res store.PruneResult
@@ -55,13 +55,35 @@ func (s *Store) pruneHistory(ctx context.Context, before time.Time, batch int, a
 			return res, err
 		}
 		if upTo == 0 {
-			return res, nil
+			n, err := s.pruneUISessions(ctx, sessionsBefore, batch)
+			res.UISessions = n
+			return res, err
 		}
 		res.Deliveries += deliveries
 		res.Events += events
 		after = upTo
 		if afterBatch != nil {
 			afterBatch()
+		}
+	}
+}
+
+// pruneUISessions deletes the UI sessions that expired or were revoked before
+// the cutoff, batch rows per statement, until a statement deletes fewer. Each
+// statement is its own transaction. A zero before deletes nothing.
+func (s *Store) pruneUISessions(ctx context.Context, before time.Time, batch int) (int64, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	var total int64
+	for {
+		n, err := s.q.PruneUISessions(ctx, PruneUISessionsParams{Before: millis(before), Batch: int64(batch)})
+		if err != nil {
+			return total, wrap(err, "prune ui sessions", "")
+		}
+		total += n
+		if n < int64(batch) {
+			return total, nil
 		}
 	}
 }

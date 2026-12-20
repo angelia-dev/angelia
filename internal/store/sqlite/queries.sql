@@ -141,8 +141,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 SELECT * FROM delivery WHERE event_id = ? ORDER BY id;
 
 -- name: PruneBatchEnd :many
--- There is no index on event.created_at, so this scans by seq from after_seq
--- and stops at batch matches. That is fine for a periodic job, not for a hot path.
+-- It scans by seq from after_seq and stops at batch matches, or reads
+-- event_created_at_seq (migration 00024) when the planner prefers it. That is
+-- fine for a periodic job, not for a hot path.
 SELECT seq FROM event WHERE seq > sqlc.arg(after_seq) AND created_at < sqlc.arg(before) ORDER BY seq LIMIT sqlc.arg(batch);
 
 -- name: PruneDeliveries :execrows
@@ -551,6 +552,15 @@ WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 -- name: TouchUISession :exec
 UPDATE ui_session SET last_seen_at = max(last_seen_at, CAST(sqlc.arg(seen_at) AS INTEGER))
 WHERE id = sqlc.arg(id);
+
+-- Deletes up to batch sessions that ended before the cutoff: expired, or
+-- revoked (story #307). The history prune calls it until fewer than batch go.
+-- name: PruneUISessions :execrows
+DELETE FROM ui_session WHERE id IN (
+  SELECT id FROM ui_session
+  WHERE expires_at < CAST(sqlc.arg(before) AS INTEGER) OR revoked_at < CAST(sqlc.arg(before) AS INTEGER)
+  ORDER BY id LIMIT sqlc.arg(batch)
+);
 
 -- A pin is written once: a second pin of the same login keeps the first.
 -- name: InsertUIIdentityPin :exec

@@ -63,7 +63,7 @@ func TestPruneHistoryWritersBetweenBatches(t *testing.T) {
 	}
 
 	batches := 0
-	res, err := s.pruneHistory(ctx, pruneBefore, 2, func() {
+	res, err := s.pruneHistory(ctx, pruneBefore, time.Time{}, 2, func() {
 		batches++
 		// A writer runs now. If the prune still held the write lock, this
 		// insert would fail with a busy error after the busy timeout.

@@ -2591,8 +2591,9 @@ type PruneBatchEndParams struct {
 	Batch    int32
 }
 
-// There is no index on event.created_at, so this scans by seq from after_seq
-// and stops at batch matches. That is fine for a periodic job, not for a hot path.
+// It scans by seq from after_seq and stops at batch matches, or reads
+// event_created_at_seq (migration 00024) when the planner prefers it. That is
+// fine for a periodic job, not for a hot path.
 func (q *Queries) PruneBatchEnd(ctx context.Context, arg PruneBatchEndParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, pruneBatchEnd, arg.AfterSeq, arg.Before, arg.Batch)
 	if err != nil {
@@ -2656,6 +2657,29 @@ type PruneEventsParams struct {
 
 func (q *Queries) PruneEvents(ctx context.Context, arg PruneEventsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, pruneEvents, arg.AfterSeq, arg.UpToSeq, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const pruneUISessions = `-- name: PruneUISessions :execrows
+DELETE FROM ui_session WHERE id IN (
+  SELECT id FROM ui_session
+  WHERE expires_at < $1::bigint OR revoked_at < $1::bigint
+  ORDER BY id LIMIT $2
+)
+`
+
+type PruneUISessionsParams struct {
+	Before int64
+	Batch  int32
+}
+
+// Deletes up to batch sessions that ended before the cutoff: expired, or
+// revoked (story #307). The history prune calls it until fewer than batch go.
+func (q *Queries) PruneUISessions(ctx context.Context, arg PruneUISessionsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneUISessions, arg.Before, arg.Batch)
 	if err != nil {
 		return 0, err
 	}

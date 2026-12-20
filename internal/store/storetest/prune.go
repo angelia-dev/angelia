@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func testPruneHistoryRetention(t *testing.T, open opener) {
 	}))
 
 	// Batches of 2 events: the old events span three batches.
-	res, err := s.PruneHistory(ctx, pruneBefore, 2)
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 2)
 	must(t, err)
 	// e1, e4 and e5 are pruned. Their deliveries are d1a, d1b and d5a.
 	if res.Events != 3 || res.Deliveries != 3 {
@@ -103,7 +104,7 @@ func testPruneHistoryRetention(t *testing.T, open opener) {
 	}
 
 	// A second run finds nothing left to prune.
-	again, err := s.PruneHistory(ctx, pruneBefore, 2)
+	again, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 2)
 	must(t, err)
 	if again != (store.PruneResult{}) {
 		t.Errorf("second prune = %+v, want nothing", again)
@@ -121,7 +122,7 @@ func testPruneHistoryPendingReleasedLater(t *testing.T, open opener) {
 	}))
 
 	for i := 0; i < 2; i++ {
-		res, err := s.PruneHistory(ctx, pruneBefore, 1)
+		res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 1)
 		must(t, err)
 		if res != (store.PruneResult{}) {
 			t.Fatalf("prune %d of a pending delivery = %+v, want nothing", i, res)
@@ -133,7 +134,7 @@ func testPruneHistoryPendingReleasedLater(t *testing.T, open opener) {
 
 	// The dispatcher finishes the delivery. The next prune removes it.
 	deliverAll(t, s)
-	res, err := s.PruneHistory(ctx, pruneBefore, 1)
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 1)
 	must(t, err)
 	if res.Events != 1 || res.Deliveries != 1 {
 		t.Fatalf("prune after delivery = %+v, want 1 event and 1 delivery", res)
@@ -155,7 +156,7 @@ func testPruneHistoryCursorNotReused(t *testing.T, open opener) {
 	}
 	oldSeq := before[0].Seq
 
-	res, err := s.PruneHistory(ctx, pruneBefore, 0) // 0: default batch size
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 0) // 0: default batch size
 	must(t, err)
 	if res.Events != 1 {
 		t.Fatalf("prune = %+v, want 1 event", res)
@@ -182,7 +183,7 @@ func testPruneHistoryNothingOld(t *testing.T, open opener) {
 		deliveryWith("d1", "e1", "s1", store.DeliveryDelivered),
 	}))
 
-	res, err := s.PruneHistory(ctx, pruneOld.Add(-time.Hour), 10)
+	res, err := s.PruneHistory(ctx, pruneOld.Add(-time.Hour), time.Time{}, 10)
 	must(t, err)
 	if res != (store.PruneResult{}) {
 		t.Fatalf("prune before all events = %+v", res)
@@ -190,7 +191,7 @@ func testPruneHistoryNothingOld(t *testing.T, open opener) {
 
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := s.PruneHistory(cancelled, pruneBefore, 10); err == nil {
+	if _, err := s.PruneHistory(cancelled, pruneBefore, time.Time{}, 10); err == nil {
 		t.Fatal("prune with a cancelled context succeeded")
 	}
 	if got := listEventIDs(t, s); len(got) != 1 {
@@ -228,7 +229,7 @@ func testPruneHistoryManyBatches(t *testing.T, open opener) {
 		}))
 	}
 
-	res, err := s.PruneHistory(ctx, pruneBefore, 7)
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 7)
 	must(t, err)
 	if res.Events != old || res.Deliveries != old {
 		t.Fatalf("prune = %+v, want %d events and %d deliveries", res, old, old)
@@ -252,9 +253,71 @@ func testPruneHistoryTerminalDeliveryFollowsEventAge(t *testing.T, open opener) 
 		deliveryWith("d1", "e1", "s1", store.DeliveryDead),
 	}))
 
-	res, err := s.PruneHistory(ctx, t0.Add(-90*24*time.Hour), 0)
+	res, err := s.PruneHistory(ctx, t0.Add(-90*24*time.Hour), time.Time{}, 0)
 	must(t, err)
 	if res.Events != 1 || res.Deliveries != 1 {
 		t.Fatalf("prune = %+v, want the dead delivery pruned with its 91-day-old event", res)
+	}
+}
+
+// testPruneHistoryUISessions: the prune deletes the admin UI sessions that
+// expired or were revoked before sessionsBefore, in batches, and counts them
+// (story #307). Sessions that ended later, and active ones, are kept. A zero
+// sessionsBefore deletes none.
+func testPruneHistoryUISessions(t *testing.T, open opener) {
+	s := open(t)
+	ctx := t.Context()
+	day := 24 * time.Hour
+	cutoff := t0.Add(-store.UISessionRetention)
+	session := func(id string, created, expires time.Time) {
+		t.Helper()
+		x := testSession(id, created)
+		x.ExpiresAt = expires
+		must(t, s.CreateUISession(ctx, x))
+	}
+	revoke := func(id string, at time.Time) {
+		t.Helper()
+		ok, err := s.RevokeUISession(ctx, id, at, "admin")
+		must(t, err)
+		if !ok {
+			t.Fatalf("revoke %s: not revoked", id)
+		}
+	}
+	// Five sessions that expired long ago: with batch 2 they take three statements.
+	for i := range 5 {
+		session(fmt.Sprintf("01OLDEXP%d", i), t0.Add(-30*day), t0.Add(-23*day))
+	}
+	session("01EXPRECENT", t0.Add(-8*day), t0.Add(-day)) // expired after the cutoff: kept
+	session("01REVOLD", t0.Add(-10*day), t0.Add(day))    // revoked before the cutoff: deleted
+	revoke("01REVOLD", t0.Add(-9*day))
+	session("01REVRECENT", t0.Add(-10*day), t0.Add(day)) // revoked after the cutoff: kept
+	revoke("01REVRECENT", t0.Add(-day))
+	session("01ACTIVE", t0.Add(-day), t0.Add(6*day)) // active: kept
+
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 2)
+	must(t, err)
+	if res != (store.PruneResult{}) {
+		t.Fatalf("zero sessionsBefore: PruneHistory = %+v, want nothing deleted", res)
+	}
+
+	res, err = s.PruneHistory(ctx, pruneBefore, cutoff, 2)
+	must(t, err)
+	if want := (store.PruneResult{UISessions: 6}); res != want {
+		t.Fatalf("PruneHistory = %+v, want %+v", res, want)
+	}
+	page, err := s.ListUISessions(ctx, store.UISessionQuery{Limit: 100, IncludeEnded: true})
+	must(t, err)
+	var ids []string
+	for _, x := range page {
+		ids = append(ids, x.ID)
+	}
+	if want := []string{"01ACTIVE", "01EXPRECENT", "01REVRECENT"}; !slices.Equal(ids, want) {
+		t.Fatalf("sessions left = %v, want %v", ids, want)
+	}
+
+	again, err := s.PruneHistory(ctx, pruneBefore, cutoff, 2)
+	must(t, err)
+	if again != (store.PruneResult{}) {
+		t.Fatalf("second prune = %+v, want nothing deleted", again)
 	}
 }
