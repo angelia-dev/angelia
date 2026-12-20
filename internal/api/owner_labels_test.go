@@ -98,3 +98,35 @@ func TestOwnerLabelsKeepOldETags(t *testing.T) {
 		t.Error("labels do not change the sink tag")
 	}
 }
+
+// The label filter needs the key to be present: label=k= matches a watch
+// whose label k is the empty string, never a watch without k (spec
+// docs/api.md item 63).
+func TestWatchLabelFilterNeedsTheKey(t *testing.T) {
+	e := newEnv(t)
+	for name, labels := range map[string]map[string]any{
+		"without-k": {"team": "platform"},
+		"empty-k":   {"team": "platform", "k": ""},
+		"set-k":     {"k": "v"},
+	} {
+		w := clone(watchPut)
+		w["coordinates"] = map[string]any{"name": name}
+		w["labels"] = labels
+		e.must(http.StatusCreated, e.do("PUT", "/v1/watches/"+name, tokWrite, w))
+	}
+	for path, want := range map[string]string{
+		"/v1/watches?label=k=":                     "empty-k",
+		"/v1/watches?label=k%3D":                   "empty-k",
+		"/v1/watches?label=k=v":                    "set-k",
+		"/v1/watches?label=k=&label=team=platform": "empty-k",
+		"/v1/watches?label=team=platform":          "empty-k,without-k",
+	} {
+		var got []string
+		for _, it := range e.must(http.StatusOK, e.do("GET", path, tokRead, nil)).json(t)["items"].([]any) {
+			got = append(got, it.(map[string]any)["name"].(string))
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("GET %s = %q, want %q", path, got, want)
+		}
+	}
+}
