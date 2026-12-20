@@ -44,6 +44,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newWebhookCmd())
 	root.AddCommand(newMCPCmd())
 	root.AddCommand(newTokenCmd())
+	root.AddCommand(newBackupCmd(), newRestoreCmd())
 	return root
 }
 

@@ -466,6 +466,19 @@ as for the other commands ([connection](#connection): `--server`, `--token`, `AN
 - A token is never written to a log or an error message by these commands. `--token` on the command
   line is visible in process lists; prefer `ANGELIA_TOKEN` or the client config file.
 
+## Backup and restore
+
+```
+angelia backup  --out FILE            [--config FILE]
+angelia restore --from FILE [--force] [--config FILE]
+```
+
+Instance-side, like `token create --local`: both read `database.dsn` from the instance configuration and
+do not use the API. `backup` writes a checked SQLite snapshot while `serve` runs; `restore` is offline
+(stop `serve` first) and replaces the database only with `--force`. On Postgres both point to
+`pg_dump`/`pg_restore`. The secrets key is not in the database: back it up separately. See
+[Backup and restore](operations/backup.md).
+
 ## Output
 
 `-o table` (default) prints aligned columns for a list and a `FIELD VALUE`
