@@ -12,9 +12,10 @@
     "build": "tsc --noEmit && vite build",
     "gen:api": "openapi-typescript ../api/openapi/angelia.v1.yaml -o src/api/schema.d.ts",
     "check:api": "node scripts/check-api.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "lint": "eslint .",
     "test": "vitest run",
+    "e2e": "e2e/run.sh",
     "check": "npm run typecheck && npm run lint && npm run test && npm run check:api"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/vite": "4.3.4",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",

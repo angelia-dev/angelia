@@ -227,7 +227,7 @@ func pageByName[T any](cur pageCursor, limit int,
 // parseWatchBody validates a PUT body by the rules of the watch file.
 func (s *Server) parseWatchBody(name string, raw []byte) (watchfile.Watch, []fieldError) {
 	errs := bodyNameErrors(raw, name)
-	data := truncateDurations(raw, []string{"interval"}, []string{"policy", "cooldown"})
+	data := truncateDurations(dropEmptyConstraint(raw), []string{"interval"}, []string{"policy", "cooldown"})
 	w, perrs := watchfile.ParseWatch(data, name, s.parseOptions())
 	return w, append(errs, parseErrors(perrs, "labels", "coordinates")...)
 }

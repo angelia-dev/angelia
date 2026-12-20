@@ -241,6 +241,20 @@ These steps describe the general flow. Coolify's labels can change between versi
    header. The `Secure` flag of the cookie comes from the scheme of `public_url`, not from the request. So the
    scheme of `public_url` must be `https`, and the proxy's scheme does not change anything.
 
+## End-to-end tests (developers)
+
+`make e2e` tests the UI in a real browser against a real `angelia serve` ([web/e2e/](../web/e2e/run.sh)). It
+builds the UI and `bin/angelia-e2e` with the UI embedded, starts a test-only OpenID Connect provider
+(`internal/e2e/fakeidp`, never part of the release binary) and Angelia on `127.0.0.1` with a temporary SQLite
+database, then runs Playwright: sign in through the provider, the overview, the events list, create and delete
+a watch, sign out. Only the `api` role runs, so no registry is contacted. About 25 seconds after the first build.
+
+- Needs Go, Node 22 and a Chromium for Playwright: once, `cd web && npm ci && npx playwright install chromium`.
+- `E2E_SKIP_BUILD=1 web/e2e/run.sh` reuses the binaries of the last run; extra arguments go to `playwright test`
+  (for example `--headed`). `E2E_ANGELIA_PORT` and `E2E_IDP_PORT` change the ports (default 18080 and 18081).
+- On failure the script prints both servers' logs. CI runs the same job (`e2e`) on pull requests that touch
+  `web/`, `internal/webui/`, `internal/webauth/`, `internal/api/` or `internal/e2e/`.
+
 ## Related
 
 - [Install and first run](install.md#next-steps)
