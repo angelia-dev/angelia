@@ -10,7 +10,7 @@
 // Cardinality is bounded by design. The only labels are source kind, fetch
 // result, delivery outcome and status, fixed lists (bucket, origin, reason,
 // class, the API's authentication failure reason, the UI sign-in's provider
-// and result), and the host of the
+// and result, the kind of pruned row), and the host of the
 // netguard limits table: the built-in hosts plus those of
 // http.host_limits.hosts (any other host is "other", because sinks share the
 // client and their hosts can be secret). No label ever carries a package,
@@ -39,6 +39,7 @@ import (
 	"github.com/angelia-dev/angelia/internal/netguard"
 	"github.com/angelia-dev/angelia/internal/source"
 	"github.com/angelia-dev/angelia/internal/source/repolink"
+	"github.com/angelia-dev/angelia/internal/store"
 	"github.com/angelia-dev/angelia/internal/webauth"
 )
 
@@ -65,6 +66,7 @@ type Metrics struct {
 	notes      *prometheus.CounterVec
 	rateWait   *prometheus.HistogramVec
 	attempts   *prometheus.CounterVec
+	pruned     *prometheus.CounterVec
 	log        *slog.Logger
 
 	mu         sync.Mutex
@@ -149,6 +151,13 @@ func New(log *slog.Logger) *Metrics {
 		Name: "angelia_delivery_attempts_total",
 		Help: "Delivery attempts recorded, by outcome: delivered, retry or dead.",
 	}, []string{"outcome"})
+	m.pruned = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "angelia_pruned_rows_total",
+		Help: "Rows deleted by the retention job of this process, by kind: events, deliveries or ui_sessions.",
+	}, []string{"kind"})
+	for _, k := range prunedKinds {
+		m.pruned.WithLabelValues(k) // every kind starts at 0
+	}
 	m.hostLimitRate = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "angelia_netguard_host_limit_rate",
 		Help: "Effective per-host rate limit in requests per second, by host, bucket (authenticated or anonymous) and origin (builtin, config or default). Set at start; per process.",
@@ -182,7 +191,7 @@ func New(log *slog.Logger) *Metrics {
 	m.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		info, m.dueTargets, m.streams, m.authFails, m.uiLogins, m.checkLag, m.fetches, m.notes, m.rateWait, m.attempts,
+		info, m.dueTargets, m.streams, m.authFails, m.uiLogins, m.checkLag, m.fetches, m.notes, m.rateWait, m.attempts, m.pruned,
 		m.hostLimitRate, m.hostLimitBurst, m.hostDemand, m.serverPauses, m.responses, m.deadlineRefusals,
 	)
 	return m
@@ -264,6 +273,18 @@ func (m *Metrics) AttemptFinished(outcome string) {
 		outcome = "other"
 	}
 	m.attempts.WithLabelValues(outcome).Inc()
+}
+
+// prunedKinds are the values of the kind label of angelia_pruned_rows_total.
+var prunedKinds = []string{"events", "deliveries", "ui_sessions"}
+
+// Pruned implements housekeeping.Metrics.
+func (m *Metrics) Pruned(r store.PruneResult) {
+	for k, n := range map[string]int64{"events": r.Events, "deliveries": r.Deliveries, "ui_sessions": r.UISessions} {
+		if n > 0 {
+			m.pruned.WithLabelValues(k).Add(float64(n))
+		}
+	}
 }
 
 // RateLimitWait implements netguard.Observer. netguard already folds hosts

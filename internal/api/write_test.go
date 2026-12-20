@@ -432,6 +432,24 @@ func TestWatchIntervals(t *testing.T) {
 	}
 }
 
+// An empty constraint is the specification's default ("any version"): a
+// PUT that sends back what GET returned is accepted (found by the UI
+// end-to-end tests, #308). A blank one is still refused.
+func TestWatchEmptyConstraint(t *testing.T) {
+	e := newEnv(t)
+	w := clone(watchPut)
+	w["policy"] = map[string]any{"constraint": ""}
+	e.must(http.StatusCreated, e.do("PUT", "/v1/watches/any", tokWrite, w))
+	got := e.must(http.StatusOK, e.do("GET", "/v1/watches/any", tokRead, nil)).json(t)
+	if c := got["policy"].(map[string]any)["constraint"]; c != "" {
+		t.Errorf("constraint = %v", c)
+	}
+	w["policy"] = map[string]any{"constraint": "  "}
+	if r := e.do("PUT", "/v1/watches/blank", tokWrite, w); r.Status != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "/policy/constraint") {
+		t.Errorf("blank constraint: %d %s", r.Status, r.Body)
+	}
+}
+
 func TestTruncateKeepsCharacters(t *testing.T) {
 	if got := truncate("ééé", 3); got != "é..." {
 		t.Errorf("truncate = %q", got)

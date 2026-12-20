@@ -46,6 +46,7 @@ func subscriptionJSONOf(ctx context.Context, r subscriptionReader, sub store.Sub
 		},
 		Policy:   subscriptionPolicyJSON{Prerelease: pre, Cooldown: formatDuration(pol.Cooldown)},
 		Template: sub.Template,
+		Labels:   nonNilLabels(sub.Labels),
 	}, nil
 }
 
@@ -80,13 +81,14 @@ func (s *Server) ListSubscriptions(ctx context.Context, req ListSubscriptionsReq
 			sinkIDs = []string{k.ID}
 		}
 	}
+	labels := labelFilter(req.Params.Label)
 	items, next, err := pageByName(cur, pageLimit(req.Params.Limit),
 		func(afterName, afterID string, n int) ([]store.Subscription, error) {
 			return s.opts.Store.ListNamedSubscriptions(ctx, afterName, afterID, n)
 		},
 		func(sub store.Subscription) (string, string) { return sub.Name, sub.ID },
 		func(sub store.Subscription) (bool, error) {
-			return sinkIDs == nil || slices.Contains(sinkIDs, sub.SinkID), nil
+			return (sinkIDs == nil || slices.Contains(sinkIDs, sub.SinkID)) && hasLabels(sub.Labels, labels), nil
 		})
 	if err != nil {
 		return nil, err
@@ -118,7 +120,7 @@ func (s *Server) parseSubscriptionBody(name string, raw []byte) (watchfile.Subsc
 		}
 	}
 	sub, perrs := watchfile.ParseSubscription(data, name, s.parseOptions())
-	return sub, append(errs, parseErrors(perrs, "filter.labels")...)
+	return sub, append(errs, parseErrors(perrs, "filter.labels", "labels")...)
 }
 
 // PutSubscription implements StrictServerInterface.
@@ -155,7 +157,9 @@ func (s *Server) PutSubscription(ctx context.Context, req PutSubscriptionRequest
 			return firstErr(p, err)
 		}
 		filter, pol := sub.FilterJSON(), sub.PolicyJSON()
-		row := store.Subscription{Filter: filter, Policy: pol, SinkID: sinkID, Template: sub.Template, Name: sub.Name, ManagedBy: store.ManagedByAPI}
+		row := store.Subscription{
+			Filter: filter, Policy: pol, SinkID: sinkID, Template: sub.Template, Name: sub.Name, ManagedBy: store.ManagedByAPI, Labels: sub.Labels,
+		}
 		switch {
 		case cur == nil:
 			row.ID = s.opts.NewID()
@@ -163,7 +167,8 @@ func (s *Server) PutSubscription(ctx context.Context, req PutSubscriptionRequest
 				return err
 			}
 			change = ChangeCreated
-		case cur.SinkID != sinkID || cur.Template != sub.Template || !jsonEqual(cur.Filter, filter) || !samePolicy(cur.Policy, sub.Policy):
+		case cur.SinkID != sinkID || cur.Template != sub.Template || !jsonEqual(cur.Filter, filter) || !samePolicy(cur.Policy, sub.Policy) ||
+			!sameLabels(cur.Labels, sub.Labels):
 			row.ID = cur.ID
 			if err := tx.UpdateSubscription(ctx, row); err != nil {
 				return err

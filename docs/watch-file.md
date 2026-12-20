@@ -162,6 +162,14 @@ watches:
 | `name` | string | yes | none | section 2.1 |
 | `kind` | string | yes | none | a registered sink kind: `webhook`, `github-dispatch`, `gitlab-pipeline-trigger`, `shoutrrr`, `mqtt`, or `exec` when the instance configuration defines commands under `exec.commands` |
 | `config` | map | yes (may be `{}` if the kind allows) | none | validated by that sink's `Validate`; unknown keys are errors |
+| `labels` | map string to string | no | `{}` | owner labels, the rules of `watches[].labels`; see below |
+
+`labels` on a sink or a subscription are **owner labels** (spec 0.18.0, angelia-dev/spec#8): they say who
+manages the object, so `angelia apply --prune -l key=value` ([cli.md](cli.md#prune-scope)) can delete
+the sinks and subscriptions of one team as it does its watches, and `GET /v1/sinks?label=key=value`
+lists them. They select no events. A subscription's `filter.labels` is a different key: it matches the
+labels of the watch of each event and says nothing about who owns the subscription. Changing only the
+labels updates the row in place. Stored as `sink.labels_json` and `subscription.labels_json`.
 
 `webhook` config:
 
@@ -267,6 +275,7 @@ cannot set them. Without `exec.commands` in `angelia.yaml`, `kind: exec` is an e
 | `filter` | filter | no | `{}` (matches every event) | below |
 | `policy` | subscription policy | no | all inherited | section 2.6 |
 | `template` | string | no | empty (default CloudEvents JSON) | Go `text/template` over the event (`.data.package`, ...) that must render the sample events within the limits; fields, functions and limits: [templates.md](templates.md) |
+| `labels` | map string to string | no | `{}` | owner labels, as on `sinks[]` (section 2.4); not `filter.labels` |
 
 **Template check (story #114, [ADR 0016](adr/0016-message-templates-text-template-bounded.md); maintainer:
 please confirm).** A template used to be accepted when it parsed. It is now also run against the full
@@ -287,7 +296,7 @@ templates, accepted before, are now rejected at load time:
 | Key | Type | Default | Validation |
 |---|---|---|---|
 | `source` | list of string | any | registered source kinds ("ecosystem" in the PRD); the kind of an event, not the name of a named instance |
-| `labels` | map string to string | none | the event's watch must carry all of these labels with equal values |
+| `labels` | map string to string | none | the event's watch must carry all of these labels with equal values (not the subscription's own owner `labels`) |
 | `bump` | list of string | any | `major`, `minor`, `patch` |
 | `package` | string | any | glob (`path.Match` syntax) on the package name |
 | `type` | list of string | `[release.published]` | `release.published`, `release.yanked`, `release.prerelease` |

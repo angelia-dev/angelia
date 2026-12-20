@@ -10,12 +10,14 @@ import (
 )
 
 // applyBase is the state the plan tests start from: in the scope team=platform
-// are the watches pypi-requests, npm-react, pypi-old and the subscriptions
-// platform-to-ci, old-sub; out of it the watch web-thing and web-sub.
+// (owner labels) are the sinks platform-ci and old-sink, the watches
+// pypi-requests, npm-react, pypi-old and the subscriptions platform-to-ci and
+// old-sub; out of it the sink idle-sink, the watch web-thing, web-sub (owned by
+// web) and legacy-sub, which has no owner labels but listens to platform.
 const applyBase = `version: 1
 sinks:
-  - {name: platform-ci, kind: webhook, config: {url: "https://ci.example.org/hooks/angelia", secret_env: CI_WEBHOOK_SECRET}}
-  - {name: old-sink, kind: webhook, config: {url: "https://old.example.org/hook", secret_env: CI_WEBHOOK_SECRET}}
+  - {name: platform-ci, kind: webhook, config: {url: "https://ci.example.org/hooks/angelia", secret_env: CI_WEBHOOK_SECRET}, labels: {team: platform}}
+  - {name: old-sink, kind: webhook, config: {url: "https://old.example.org/hook", secret_env: CI_WEBHOOK_SECRET}, labels: {team: platform}}
   - {name: idle-sink, kind: webhook, config: {url: "https://idle.example.org/hook"}}
 watches:
   - {name: pypi-requests, source: pypi, coordinates: {name: requests}, interval: 1h, labels: {team: platform}, policy: {prerelease: none, cooldown: 72h}}
@@ -23,9 +25,10 @@ watches:
   - {name: pypi-old, source: pypi, coordinates: {name: six}, labels: {team: platform}}
   - {name: web-thing, source: npm, coordinates: {name: vue}, labels: {team: web}}
 subscriptions:
-  - {name: platform-to-ci, sink: platform-ci, filter: {labels: {team: platform}}}
-  - {name: old-sub, sink: old-sink, filter: {labels: {team: platform}}}
-  - {name: web-sub, sink: platform-ci, filter: {labels: {team: web}}}
+  - {name: platform-to-ci, sink: platform-ci, labels: {team: platform}, filter: {labels: {team: platform}}}
+  - {name: old-sub, sink: old-sink, labels: {team: platform}, filter: {labels: {team: platform}}}
+  - {name: web-sub, sink: platform-ci, labels: {team: web}, filter: {labels: {team: web}}}
+  - {name: legacy-sub, sink: platform-ci, filter: {labels: {team: platform}}}
 `
 
 // applyNext changes pypi-requests, adds pypi-flask, a sink and a subscription
@@ -36,9 +39,11 @@ sinks:
   - name: platform-ci
     kind: webhook
     config: {url: "https://ci.example.org/hooks/angelia", secret_env: CI_WEBHOOK_SECRET}
+    labels: {team: platform}
   - name: chat-new
     kind: webhook
     config: {url: "https://chat.example.org/hook", secret_env: CI_WEBHOOK_SECRET}
+    labels: {team: platform}
 watches:
   - name: pypi-requests
     source: pypi
@@ -49,8 +54,8 @@ watches:
   - {name: npm-react, source: npm, coordinates: {name: react}, interval: 2h, labels: {team: platform}, policy: {bump: [major, minor]}}
   - {name: pypi-flask, source: pypi, coordinates: {name: flask}, labels: {team: platform}}
 subscriptions:
-  - {name: platform-to-ci, sink: platform-ci, filter: {labels: {team: platform}}}
-  - {name: new-sub, sink: chat-new, filter: {labels: {team: platform}, bump: [major]}}
+  - {name: platform-to-ci, sink: platform-ci, labels: {team: platform}, filter: {labels: {team: platform}}}
+  - {name: new-sub, sink: chat-new, labels: {team: platform}, filter: {labels: {team: platform}, bump: [major]}}
 `
 
 type applyEnv struct {
@@ -157,11 +162,13 @@ func TestApplyDryRunAndPrune(t *testing.T) {
 
 	out := a.must("apply", "-f", next, "--prune", "-l", "team=platform")
 	golden(t, "apply-prune.table", out)
-	// Only watches are pruned: subscriptions and sinks carry no owner labels.
+	// Pruned by owner labels: pypi-old, old-sub and then its sink old-sink.
+	// idle-sink has none, web-sub is web's, legacy-sub only listens to
+	// platform (filter.labels): all three are kept.
 	want := map[string]string{
 		"watch": "npm-react,pypi-flask,pypi-requests,web-thing",
-		"sink":  "chat-new,idle-sink,old-sink,platform-ci",
-		"sub":   "new-sub,old-sub,platform-to-ci,web-sub",
+		"sink":  "chat-new,idle-sink,platform-ci",
+		"sub":   "legacy-sub,new-sub,platform-to-ci,web-sub",
 	}
 	for kind, w := range want {
 		if got := strings.Join(a.names(kind), ","); got != w {

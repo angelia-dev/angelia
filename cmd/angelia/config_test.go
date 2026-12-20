@@ -134,7 +134,8 @@ credentials:
 		"    credentials:\n" +
 		"      crates-mirror.example.com:443  Authorization: Bearer <token from $AGL_TEST_MIRROR_TOK>\n" +
 		"      crates-mirror.example.com:8443  PRIVATE-TOKEN: <token from $AGL_TEST_UNSET_TOK, not set>\n" +
-		"secrets: no key configured (0 stored)\n"
+		"secrets: no key configured (0 stored)\n" +
+		"history: events and deliveries pruned after 90 days (history.retention)\n"
 	if out != want {
 		t.Errorf("out =\n%s\nwant\n%s", out, want)
 	}
@@ -151,8 +152,28 @@ func TestConfigCheckNoPlugins(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("ANGELIA_PLUGINS_DIR", dir)
 	out, _, err := runCheck(t)
-	if err != nil || out != "configuration OK\n"+builtinHostLimitsListing+"plugins in "+dir+": none\nsecrets: no key configured (0 stored)\n" {
+	if err != nil || out != "configuration OK\n"+builtinHostLimitsListing+"plugins in "+dir+": none\nsecrets: no key configured (0 stored)\n"+
+		"history: events and deliveries pruned after 90 days (history.retention)\n" {
 		t.Fatalf("out=%q err=%v", out, err)
+	}
+}
+
+// config check reports history.retention: a custom value, or off.
+func TestConfigCheckHistoryRetention(t *testing.T) {
+	t.Setenv("ANGELIA_CONFIG", "")
+	t.Setenv("ANGELIA_PLUGINS_DIR", filepath.Join(t.TempDir(), "absent"))
+	for in, want := range map[string]string{
+		"720h": "history: events and deliveries pruned after 30 days (history.retention)\n",
+		"36h":  "history: events and deliveries pruned after 36h0m0s (history.retention)\n",
+		"off":  "history: events and deliveries kept forever (history.retention: off)\n",
+	} {
+		out, errb, err := runCheck(t, "--config", writeCfg(t, "history:\n  retention: "+in+"\n"))
+		if err != nil || !strings.HasSuffix(out, want) {
+			t.Errorf("%s: out=%q stderr=%q err=%v", in, out, errb, err)
+		}
+	}
+	if _, errb, err := runCheck(t, "--config", writeCfg(t, "history:\n  retention: 1h\n")); err == nil || !strings.Contains(errb, "history.retention 1h0m0s: must be at least 24h") {
+		t.Errorf("1h: stderr=%q err=%v", errb, err)
 	}
 }
 

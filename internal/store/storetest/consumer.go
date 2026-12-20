@@ -271,7 +271,7 @@ func testMaxEventSeq(t *testing.T, open opener) {
 		t.Fatalf("three events = %d, want the seq of e3 (%d)", n, last)
 	}
 	// Fully pruned: the log is empty but the head stays at the last seq.
-	res, err := s.PruneHistory(ctx, pruneBefore, 0)
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 0)
 	must(t, err)
 	if left := listEventIDs(t, s); res.Events != 3 || len(left) != 0 {
 		t.Fatalf("prune = %+v, retained %v", res, left)
