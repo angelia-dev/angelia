@@ -29,6 +29,7 @@ describe('sink form mapping', () => {
     expect(formToSinkWrite(f, webhook)).toEqual({
       kind: 'webhook',
       config: { url: 'https://ci.example/hook', secret_ref: 'ci-signing', retries: 3, insecure: false, inputs: { a: 'b' } },
+      labels: {},
     })
   })
 

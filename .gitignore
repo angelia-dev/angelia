@@ -28,8 +28,9 @@ go.work.sum
 # env file
 .env
 
-# Local build output (make build)
+# Local build output (make build, or go build ./cmd/angelia at the root)
 /bin/
+/angelia
 
 # Editor/IDE
 # .idea/

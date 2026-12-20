@@ -55,15 +55,25 @@
       "note": "sink \"chat-new\" is created by this apply; not validated by the server"
     },
     {
+      "kind": "subscription",
+      "name": "old-sub",
+      "change": "deleted"
+    },
+    {
       "kind": "watch",
       "name": "pypi-old",
       "change": "deleted"
     },
     {
+      "kind": "sink",
+      "name": "old-sink",
+      "change": "deleted"
+    },
+    {
       "kind": "subscription",
-      "name": "old-sub",
+      "name": "legacy-sub",
       "change": "kept",
-      "note": "not pruned: subscriptions carry no owner labels in API v1; if it is yours, run: angelia sub delete old-sub"
+      "note": "not pruned: its filter.labels match the scope, but they select events; it has no owner labels. If it is yours, add labels team=platform or run: angelia sub delete legacy-sub"
     }
   ]
 }

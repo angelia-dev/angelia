@@ -89,7 +89,11 @@ func startAttempt(ctx context.Context, q *Queries, id, holder string, now time.T
 	case err != nil:
 		return ld, false, wrap(err, "get subscription", row.SubscriptionID)
 	}
-	ld.Subscription = new(subscriptionFromRow(sub))
+	s, err := subscriptionFromRow(sub)
+	if err != nil {
+		return ld, false, err
+	}
+	ld.Subscription = &s
 	k, err := q.GetSink(ctx, sub.SinkID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -97,7 +101,11 @@ func startAttempt(ctx context.Context, q *Queries, id, holder string, now time.T
 	case err != nil:
 		return ld, false, wrap(err, "get sink", sub.SinkID)
 	}
-	ld.Sink = new(sinkFromRow(k))
+	sk, err := sinkFromRow(k)
+	if err != nil {
+		return ld, false, err
+	}
+	ld.Sink = &sk
 	return ld, true, nil
 }
 

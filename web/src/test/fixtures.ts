@@ -136,6 +136,7 @@ export const subscription = (name: string, sink: string, id = 'SUB1'): S['Subscr
   filter: { source: [], labels: {}, bump: [], package: '', type: ['release.published'] },
   policy: { prerelease: null, cooldown: '0s' },
   template: '',
+  labels: {},
 })
 
 export const sink = (name: string, over: Partial<S['Sink']> = {}): S['Sink'] => ({
@@ -144,6 +145,7 @@ export const sink = (name: string, over: Partial<S['Sink']> = {}): S['Sink'] => 
   managed_by: 'file',
   kind: 'webhook',
   config: { url: 'https://hooks.example/***' },
+  labels: {},
   url_redacted: true,
   masked_fields: ['secret_ref'],
   ...over,

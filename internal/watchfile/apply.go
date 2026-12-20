@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -449,15 +450,15 @@ func (r *reconciler) sinks(f *File, old []store.Sink) (map[string]string, error)
 			id := r.newID()
 			ids[d.Name] = id
 			if err := r.write(func() error {
-				return r.tx.CreateSink(r.ctx, store.Sink{ID: id, Kind: d.Kind, ConfigEncrypted: d.Config, Name: d.Name, ManagedBy: store.ManagedByFile})
+				return r.tx.CreateSink(r.ctx, store.Sink{ID: id, Kind: d.Kind, ConfigEncrypted: d.Config, Name: d.Name, ManagedBy: store.ManagedByFile, Labels: d.Labels})
 			}); err != nil {
 				return nil, err
 			}
 			r.add(KindSink, d.Name, Create, d.Kind)
-		case cur.Kind != d.Kind || !bytes.Equal(cur.ConfigEncrypted, d.Config):
+		case cur.Kind != d.Kind || !bytes.Equal(cur.ConfigEncrypted, d.Config) || !maps.Equal(nonNilMap(cur.Labels), nonNilMap(d.Labels)):
 			ids[d.Name] = cur.ID
 			if err := r.write(func() error {
-				return r.tx.UpdateSink(r.ctx, store.Sink{ID: cur.ID, Kind: d.Kind, ConfigEncrypted: d.Config})
+				return r.tx.UpdateSink(r.ctx, store.Sink{ID: cur.ID, Kind: d.Kind, ConfigEncrypted: d.Config, Labels: d.Labels})
 			}); err != nil {
 				return nil, err
 			}
@@ -636,14 +637,18 @@ func (r *reconciler) subscriptions(f *File, old []store.Subscription, sinkIDs ma
 			if err := r.write(func() error {
 				return r.tx.CreateSubscription(r.ctx, store.Subscription{
 					ID: id, Filter: filter, Policy: policy, SinkID: sinkID, Template: d.Template, Name: d.Name, ManagedBy: store.ManagedByFile,
+					Labels: d.Labels,
 				})
 			}); err != nil {
 				return err
 			}
 			r.add(KindSubscription, d.Name, Create, "sink "+d.Sink)
-		case cur.SinkID != sinkID || cur.Template != d.Template || !jsonEqual(cur.Filter, filter) || !samePolicy(cur.Policy, d.Policy):
+		case cur.SinkID != sinkID || cur.Template != d.Template || !jsonEqual(cur.Filter, filter) || !samePolicy(cur.Policy, d.Policy) ||
+			!maps.Equal(nonNilMap(cur.Labels), nonNilMap(d.Labels)):
 			if err := r.write(func() error {
-				return r.tx.UpdateSubscription(r.ctx, store.Subscription{ID: cur.ID, Filter: filter, Policy: policy, SinkID: sinkID, Template: d.Template})
+				return r.tx.UpdateSubscription(r.ctx, store.Subscription{
+					ID: cur.ID, Filter: filter, Policy: policy, SinkID: sinkID, Template: d.Template, Labels: d.Labels,
+				})
 			}); err != nil {
 				return err
 			}

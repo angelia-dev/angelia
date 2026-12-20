@@ -9,7 +9,8 @@ describe('subscription form', () => {
     s.filter = { source: ['pypi'], labels: { team: 'web' }, bump: ['major'], package: 'req*', type: ['release.published', 'release.yanked'] }
     s.policy = { prerelease: 'none', cooldown: '24h' }
     s.template = '{{ .data.package }}'
-    const write = { sink: s.sink, filter: s.filter, policy: s.policy, template: s.template }
+    s.labels = { team: 'ci' } // owner labels survive an edit
+    const write = { sink: s.sink, filter: s.filter, policy: s.policy, template: s.template, labels: s.labels }
     expect(formToSubscriptionWrite(subscriptionToForm(s))).toEqual(write)
   })
 
