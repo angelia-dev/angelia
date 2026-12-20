@@ -91,15 +91,16 @@ func applyOps() [apply.NumKinds]kindOps {
 
 // applyRun is one execution of apply.
 type applyRun struct {
-	e       *cliEnv
-	dry     bool
-	prune   bool
-	sel     apply.Selector
-	kinds   [apply.NumKinds]apply.KindInfo
-	ops     [apply.NumKinds]kindOps
-	current apply.Current
-	created map[string]bool // sinks created by this run (dry run)
-	report  apply.Report
+	e          *cliEnv
+	dry        bool
+	prune      bool
+	allowEmpty bool // --prune-allow-empty
+	sel        apply.Selector
+	kinds      [apply.NumKinds]apply.KindInfo
+	ops        [apply.NumKinds]kindOps
+	current    apply.Current
+	created    map[string]bool // sinks created by this run (dry run)
+	report     apply.Report
 }
 
 type applyFlags struct {
@@ -139,19 +140,12 @@ subscriptions managed by the API that carry those labels and are not in the file
 			if err != nil {
 				return err
 			}
-			if f.prune && set.InScope(sel) == 0 && !f.allowEmpty {
-				msg := fmt.Sprintf("the files hold no sink, watch or subscription with the labels %s, so --prune would delete every API object in that scope; check -f and -l, or pass --prune-allow-empty", sel)
-				if !f.dryRun {
-					return errors.New("refusing to prune: " + msg)
-				}
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+msg)
-			}
 			e, err := newCLIEnv(cmd)
 			if err != nil {
 				return err
 			}
 			r := &applyRun{
-				e: e, dry: f.dryRun, prune: f.prune, sel: sel, kinds: apply.Kinds(), ops: applyOps(), created: map[string]bool{},
+				e: e, dry: f.dryRun, prune: f.prune, allowEmpty: f.allowEmpty, sel: sel, kinds: apply.Kinds(), ops: applyOps(), created: map[string]bool{},
 				report: apply.Report{DryRun: f.dryRun, Changes: []apply.Change{}},
 			}
 			runErr := r.run(cmd.Context(), set)
@@ -182,6 +176,16 @@ func (r *applyRun) run(ctx context.Context, set *apply.Set) error {
 	}
 	if err := r.load(ctx); err != nil {
 		return err
+	}
+	if r.prune && !r.allowEmpty {
+		// Checked per kind before any PUT, so a refused run writes nothing.
+		if empty := apply.EmptyScope(apply.Prune(r.current, set, r.sel), set, r.sel); len(empty) > 0 {
+			msg := strings.Join(empty, "; ") + "; check -f and -l, or pass --prune-allow-empty"
+			if !r.dry {
+				return errors.New("refusing to prune: " + msg)
+			}
+			_, _ = fmt.Fprintln(r.e.Err, "warning: "+msg)
+		}
 	}
 	for k := range r.kinds {
 		for _, o := range set.Objects[k] {

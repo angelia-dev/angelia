@@ -47,32 +47,74 @@ func (s Selector) String() string {
 	return strings.Join(parts, ",")
 }
 
-// InScope counts the file's objects (sinks, watches and subscriptions) whose
-// owner labels match sel.
-func (s *Set) InScope(sel Selector) int {
+// InScope counts the file's objects of kind k (Sink, Watch or Subscription)
+// whose owner labels match sel.
+func (s *Set) InScope(k int, sel Selector) int {
 	n := 0
-	for k := range s.Objects {
-		for _, o := range s.Objects[k] {
-			if sel.Matches(o.Labels) {
-				n++
-			}
+	for _, o := range s.Objects[k] {
+		if sel.Matches(o.Labels) {
+			n++
 		}
 	}
 	return n
 }
 
-// OutOfScope returns a warning for every object in the files that lacks the
-// scope's labels: it is applied, but a prune with this scope never deletes it.
-func (s *Set) OutOfScope(sel Selector) []string {
+// EmptyScope returns a note for each kind that plan would prune although
+// the files hold no object of that kind in the scope: an empty file, a wrong
+// -f or -l, or a file that labels only its sinks would otherwise delete
+// every API object of that kind in the scope. It is empty when the plan is
+// safe.
+func EmptyScope(plan [NumKinds][]string, set *Set, sel Selector) []string {
 	var out []string
-	for k := range s.Objects {
-		for _, o := range s.Objects[k] {
-			if !sel.Matches(o.Labels) {
-				out = append(out, fmt.Sprintf("%s: %s %q: its labels lack %s, so --prune with this scope will never delete it", o.Origin, Kinds()[k].Name, o.Name, sel))
-			}
+	for k := range plan {
+		if len(plan[k]) > 0 && set.InScope(k, sel) == 0 {
+			out = append(out, fmt.Sprintf("the files hold no %s with the labels %s, but --prune would delete %s %s", Kinds()[k].Name, sel, countOf(len(plan[k]), Kinds()[k].Name), strings.Join(plan[k], ", ")))
 		}
 	}
 	return out
+}
+
+func countOf(n int, name string) string {
+	if n == 1 {
+		return "1 " + name
+	}
+	if strings.HasSuffix(name, "ch") {
+		return fmt.Sprintf("%d %ses", n, name)
+	}
+	return fmt.Sprintf("%d %ss", n, name)
+}
+
+// OutOfScope returns the warnings about objects in the files that lack the
+// scope's labels: they are applied, but a prune with this scope never
+// deletes them. Watches get a line each. Sinks and subscriptions without
+// labels get one line per kind: their owner labels are new, so files written
+// before them would otherwise warn about every one of them.
+func (s *Set) OutOfScope(sel Selector) []string {
+	var out []string
+	for k := range s.Objects {
+		var unlabelled []string
+		for _, o := range s.Objects[k] {
+			switch {
+			case sel.Matches(o.Labels):
+			case k != Watch && len(o.Labels) == 0:
+				unlabelled = append(unlabelled, o.Name)
+			default:
+				out = append(out, fmt.Sprintf("%s: %s %q: its labels lack %s, so --prune with this scope will never delete it", o.Origin, Kinds()[k].Name, o.Name, sel))
+			}
+		}
+		if len(unlabelled) > 0 {
+			out = append(out, fmt.Sprintf("%s without labels (%s): add labels: {%s} to let --prune manage them", countOf(len(unlabelled), Kinds()[k].Name), strings.Join(unlabelled, ", "), labelsYAML(sel)))
+		}
+	}
+	return out
+}
+
+func labelsYAML(sel Selector) string {
+	parts := make([]string, 0, len(sel))
+	for _, k := range sortedKeys(sel) {
+		parts = append(parts, k+": "+sel[k])
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Resource is a sink, watch or subscription as the API returned it.

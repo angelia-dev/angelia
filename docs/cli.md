@@ -105,12 +105,16 @@ they are yours.
 
 Safety rules:
 
-- A real `--prune` run is refused when the files hold no sink, watch or
-  subscription in the scope. Without this rule, an empty file or a wrong `-f`
-  or `-l` would delete every object in the scope. `--prune-allow-empty`
-  overrides the check. A dry run only warns.
+- A real `--prune` run is refused, before any `PUT`, when it would delete
+  objects of a kind (sinks, watches or subscriptions) and the files hold no
+  object of that kind in the scope. Without this rule, an empty file, a wrong
+  `-f` or `-l`, or a file that labels only its sinks would delete every
+  object of that kind in the scope. `--prune-allow-empty` overrides the
+  check. A dry run only warns.
 - Apply warns on stderr about an object in the files that lacks the scope's
   labels: it is applied, but a prune with that scope would never delete it.
+  Sinks and subscriptions without any labels get one line per kind, which
+  asks to add the scope's `labels:` to let `--prune` manage them.
 - Apply reads the lists once, before the `PUT`s. Right before deleting an
   object, it reads it again and keeps it (`kept`) if it is no longer managed by
   the API or left the scope. A short window between that read and the

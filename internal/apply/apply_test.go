@@ -127,19 +127,53 @@ func setOf(t *testing.T, doc string) *Set {
 }
 
 func TestScopeOfFiles(t *testing.T) {
-	set := setOf(t, "version: 1\nsinks:\n  - {name: k, labels: {team: p}}\nwatches:\n  - {name: a, labels: {team: p}}\n  - {name: b, labels: {team: q}}\n  - {name: c}\n"+
-		"subscriptions:\n  - {name: s, sink: k, filter: {labels: {team: p}}}\n")
+	set := setOf(t, "version: 1\nsinks:\n  - {name: k, labels: {team: p}}\n  - {name: k2}\n  - {name: k3, labels: {team: q}}\n"+
+		"watches:\n  - {name: a, labels: {team: p}}\n  - {name: b, labels: {team: q}}\n  - {name: c}\n"+
+		"subscriptions:\n  - {name: s, sink: k, filter: {labels: {team: p}}}\n  - {name: s2, sink: k}\n")
 	sel := Selector{"team": "p"}
-	if n := set.InScope(sel); n != 2 {
-		t.Errorf("InScope = %d, want the sink and the watch", n)
+	if set.InScope(Sink, sel) != 1 || set.InScope(Watch, sel) != 1 || set.InScope(Subscription, sel) != 0 {
+		t.Errorf("InScope = %d %d %d, want 1 1 0", set.InScope(Sink, sel), set.InScope(Watch, sel), set.InScope(Subscription, sel))
 	}
 	w := set.OutOfScope(sel)
-	if len(w) != 3 || !strings.Contains(w[0], `watch "b": its labels lack team=p`) || !strings.Contains(w[1], `"c"`) ||
-		!strings.Contains(w[2], `subscription "s": its labels lack team=p`) {
-		t.Errorf("OutOfScope = %q", w)
+	want := []string{
+		`sink "k3": its labels lack team=p`,
+		"1 sink without labels (k2): add labels: {team: p} to let --prune manage them",
+		`watch "b": its labels lack team=p`,
+		`watch "c": its labels lack team=p`,
+		"2 subscriptions without labels (s, s2): add labels: {team: p} to let --prune manage them",
 	}
-	if n := setOf(t, "version: 1\n").InScope(sel); n != 0 {
+	if len(w) != len(want) {
+		t.Fatalf("OutOfScope = %q", w)
+	}
+	for i := range want {
+		if !strings.Contains(w[i], want[i]) {
+			t.Errorf("OutOfScope[%d] = %q, want %q", i, w[i], want[i])
+		}
+	}
+	if n := setOf(t, "version: 1\n").InScope(Watch, sel); n != 0 {
 		t.Errorf("InScope of an empty file = %d", n)
+	}
+}
+
+// A file whose only object in the scope is a sink must not let --prune
+// delete the scope's watches: the guard holds per kind.
+func TestEmptyScopePerKind(t *testing.T) {
+	sel := Selector{"team": "p"}
+	set := setOf(t, "version: 1\nsinks:\n  - {name: k, labels: {team: p}}\n")
+	var plan [NumKinds][]string
+	plan[Sink] = []string{"old-sink"}
+	if got := EmptyScope(plan, set, sel); len(got) != 0 {
+		t.Errorf("sinks in the files and in the plan: %q", got)
+	}
+	plan[Watch] = []string{"w1", "w2"}
+	plan[Subscription] = []string{"s1"}
+	got := EmptyScope(plan, set, sel)
+	if len(got) != 2 || got[0] != "the files hold no watch with the labels team=p, but --prune would delete 2 watches w1, w2" ||
+		got[1] != "the files hold no subscription with the labels team=p, but --prune would delete 1 subscription s1" {
+		t.Errorf("EmptyScope = %q", got)
+	}
+	if got := EmptyScope([NumKinds][]string{}, setOf(t, "version: 1\n"), sel); len(got) != 0 {
+		t.Errorf("nothing to prune: %q", got)
 	}
 }
 
