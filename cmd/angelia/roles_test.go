@@ -22,6 +22,7 @@ import (
 
 	"github.com/angelia-dev/angelia/internal/api"
 	"github.com/angelia-dev/angelia/internal/config"
+	"github.com/angelia-dev/angelia/internal/housekeeping"
 	"github.com/angelia-dev/angelia/internal/netguard"
 	"github.com/angelia-dev/angelia/internal/sink/mqtt"
 	"github.com/angelia-dev/angelia/internal/sink/webhook"
@@ -546,6 +547,18 @@ func TestPipelineRolesWiring(t *testing.T) {
 	}
 	if _, err := p.housekeeping.RunOnce(t.Context()); err != nil {
 		t.Fatalf("housekeeping on the SQLite store: %v", err)
+	}
+	// history.retention: 90 days by default, as the OpenAPI specification
+	// documents; a custom value, or off (0).
+	if got := p.housekeeping.EventRetention(); got != housekeeping.EventRetention || housekeeping.EventRetention != config.DefaultHistoryRetention {
+		t.Fatalf("default event retention = %v", got)
+	}
+	for _, r := range []time.Duration{30 * 24 * time.Hour, 0} {
+		d.cfg.History.Retention = config.Retention{Duration: r}
+		p, err = newPipelineRoles(d, true, false)
+		if err != nil || p.housekeeping.EventRetention() != r {
+			t.Fatalf("history.retention %v: job retention %v, %v", r, p.housekeeping.EventRetention(), err)
+		}
 	}
 	dest, err := api.SinkDestinations(d.plugins)
 	if err != nil || dest[webhook.Kind] != "/url" {

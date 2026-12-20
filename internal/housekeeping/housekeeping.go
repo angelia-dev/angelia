@@ -25,8 +25,9 @@ import (
 )
 
 // EventRetention is how long events, and their delivered and dead
-// deliveries, are kept: the 90 days the OpenAPI specification documents
-// for GET /v1/events. The instance configuration has no key for it yet.
+// deliveries, are kept by default: the 90 days the OpenAPI specification
+// documents for GET /v1/events. The instance configuration's
+// history.retention changes it or turns the event pruning off.
 const EventRetention = 90 * 24 * time.Hour
 
 // Defaults of the schedule: the first run comes FirstDelay after the start,
@@ -51,6 +52,7 @@ type Metrics interface {
 // Options configure a Job. Zero values take the defaults.
 type Options struct {
 	Retention        time.Duration // EventRetention when zero
+	KeepEvents       bool          // history.retention off: prune no event nor delivery, only UI sessions
 	SessionRetention time.Duration // store.UISessionRetention when zero
 	FirstDelay       time.Duration // DefaultFirstDelay when zero
 	Interval         time.Duration // DefaultInterval when zero
@@ -119,12 +121,16 @@ func (j *Job) Run(ctx context.Context) error {
 }
 
 // RunOnce prunes once: events created more than Retention ago (with their
-// finished deliveries) and UI sessions that ended more than SessionRetention
-// ago. It logs one Info line when it deleted something and a Warn line on
+// finished deliveries), unless KeepEvents, and UI sessions that ended more
+// than SessionRetention ago. It logs one Info line when it deleted something and a Warn line on
 // error (unless ctx was cancelled), and returns what PruneHistory returned.
 func (j *Job) RunOnce(ctx context.Context) (store.PruneResult, error) {
 	now, started := j.opts.Now(), time.Now()
-	res, err := j.store.PruneHistory(ctx, now.Add(-j.opts.Retention), now.Add(-j.opts.SessionRetention), j.opts.Batch)
+	var before time.Time // zero: PruneHistory deletes no event
+	if !j.opts.KeepEvents {
+		before = now.Add(-j.opts.Retention)
+	}
+	res, err := j.store.PruneHistory(ctx, before, now.Add(-j.opts.SessionRetention), j.opts.Batch)
 	// A failed run may still have committed some batches: count them.
 	if j.opts.Metrics != nil {
 		j.opts.Metrics.Pruned(res)
@@ -132,10 +138,27 @@ func (j *Job) RunOnce(ctx context.Context) (store.PruneResult, error) {
 	if res.Events > 0 || res.Deliveries > 0 || res.UISessions > 0 {
 		j.opts.Logger.Info("history pruned",
 			"events", res.Events, "deliveries", res.Deliveries, "ui_sessions", res.UISessions,
-			"retention", j.opts.Retention.String(), "duration", time.Since(started).Round(time.Millisecond).String())
+			"retention", j.retention(), "duration", time.Since(started).Round(time.Millisecond).String())
 	}
 	if err != nil && ctx.Err() == nil {
 		j.opts.Logger.Warn("prune history failed; retrying at the next run", "error", err, "next_in", j.opts.Interval.String())
 	}
 	return res, err
+}
+
+// EventRetention returns the event retention the job applies, 0 when it
+// prunes no event (KeepEvents).
+func (j *Job) EventRetention() time.Duration {
+	if j.opts.KeepEvents {
+		return 0
+	}
+	return j.opts.Retention
+}
+
+// retention is the event retention for the log line: "off" with KeepEvents.
+func (j *Job) retention() string {
+	if j.opts.KeepEvents {
+		return "off"
+	}
+	return j.opts.Retention.String()
 }

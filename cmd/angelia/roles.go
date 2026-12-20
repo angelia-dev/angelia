@@ -495,9 +495,12 @@ func newPipelineRoles(d pipelineDeps, withScheduler, withDispatcher bool) (pipel
 		if d.metrics != nil {
 			hkM = d.metrics
 		}
-		// The configuration has no retention key: the 90 days of the API
-		// specification, and store.UISessionRetention for UI sessions.
-		out.housekeeping = housekeeping.New(d.store, housekeeping.Options{Logger: d.log, Metrics: hkM})
+		// history.retention (90 days by default, off keeps the events);
+		// UI sessions always follow store.UISessionRetention.
+		r := d.cfg.History.Retention
+		out.housekeeping = housekeeping.New(d.store, housekeeping.Options{
+			Retention: r.Duration, KeepEvents: r.Off(), Logger: d.log, Metrics: hkM,
+		})
 	}
 	if withDispatcher {
 		if err := checkExecCommands(d.cfg); err != nil {

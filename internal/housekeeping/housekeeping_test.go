@@ -66,6 +66,35 @@ func TestRunOnceCutoffs(t *testing.T) {
 	}
 }
 
+// A custom retention moves the event cutoff; KeepEvents (history.retention
+// off) passes a zero cutoff, so no event is pruned, and UI sessions are still
+// pruned.
+func TestRunOnceRetentionOption(t *testing.T) {
+	now := func() time.Time { return t0 }
+	st := &fakeStore{}
+	if _, err := New(st, Options{Now: now, Retention: 30 * 24 * time.Hour}).RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := call{before: t0.Add(-30 * 24 * time.Hour), sessionsBefore: t0.Add(-store.UISessionRetention)}
+	if len(st.calls) != 1 || st.calls[0] != want {
+		t.Fatalf("custom: calls = %+v, want [%+v]", st.calls, want)
+	}
+
+	st = &fakeStore{res: store.PruneResult{UISessions: 4}}
+	var logs bytes.Buffer
+	j := New(st, Options{Now: now, Retention: 30 * 24 * time.Hour, KeepEvents: true, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if _, err := j.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want = call{before: time.Time{}, sessionsBefore: t0.Add(-store.UISessionRetention)}
+	if len(st.calls) != 1 || st.calls[0] != want {
+		t.Fatalf("off: calls = %+v, want [%+v]", st.calls, want)
+	}
+	if out := logs.String(); !strings.Contains(out, "ui_sessions=4") || !strings.Contains(out, "retention=off") {
+		t.Errorf("log %q", out)
+	}
+}
+
 func TestRunOnceQuietWhenNothingDeleted(t *testing.T) {
 	var logs bytes.Buffer
 	j := New(&fakeStore{}, Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})

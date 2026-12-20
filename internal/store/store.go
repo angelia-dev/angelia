@@ -148,7 +148,8 @@ type Store interface {
 	// of its deliveries is pending or in flight, and so are its deliveries.
 	// Delivered and dead deliveries follow their event's age, not the time they
 	// finished (see the sqlite engine's PruneHistory). Config rows are never
-	// touched. Callers pass before = now - retention.
+	// touched. Callers pass before = now - retention; a zero before deletes
+	// no event nor delivery (history.retention: 0).
 	//
 	// It then deletes the admin UI sessions that ended before sessionsBefore,
 	// expired or revoked, at most batch rows per statement (story #307).

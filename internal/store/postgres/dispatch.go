@@ -184,6 +184,9 @@ func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Ti
 
 // pruneEvents is the event part of PruneHistory.
 func (s *Store) pruneEvents(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
+	if before.IsZero() { // history.retention: 0, the event history is kept
+		return store.PruneResult{}, nil
+	}
 	cutoff := millis(before)
 	var res store.PruneResult
 	var after int64 // seq of the last event examined; 0 starts from the beginning

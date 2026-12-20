@@ -173,8 +173,9 @@ func testPruneHistoryCursorNotReused(t *testing.T, open opener) {
 	}
 }
 
-// testPruneHistoryNothingOld: a cutoff before every event prunes nothing, and a
-// cancelled context fails without deleting an old event.
+// testPruneHistoryNothingOld: a cutoff before every event, or a zero cutoff
+// (retention off), prunes nothing, and a cancelled context fails without
+// deleting an old event.
 func testPruneHistoryNothingOld(t *testing.T, open opener) {
 	s := open(t)
 	seed(t, s)
@@ -187,6 +188,11 @@ func testPruneHistoryNothingOld(t *testing.T, open opener) {
 	must(t, err)
 	if res != (store.PruneResult{}) {
 		t.Fatalf("prune before all events = %+v", res)
+	}
+	res, err = s.PruneHistory(ctx, time.Time{}, time.Time{}, 10)
+	must(t, err)
+	if res != (store.PruneResult{}) {
+		t.Fatalf("prune with a zero cutoff = %+v, want nothing deleted", res)
 	}
 
 	cancelled, cancel := context.WithCancel(ctx)
