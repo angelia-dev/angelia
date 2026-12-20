@@ -1,8 +1,8 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml` is at commit `ad2302e` ("feat(openapi): owner labels on sinks and subscriptions (spec 0.18.0)",
-spec 0.18.0) of the spec branch `story/8-owner-labels` (angelia-dev/spec#8; to be re-pinned to the merge commit on `main`).
+`openapi/angelia.v1.yaml` is at commit `9b09695` ("feat(openapi): owner labels on sinks and subscriptions (0.18.0) (#32)",
+spec 0.18.0) on the spec repository's `main`.
 Spec 0.18.0 adds owner `labels` to sinks and subscriptions and the `label` filter to their lists (spec docs/api.md item 63);
 the MCP tool contract and the event schemas are unchanged.
 Before that, `openapi/angelia.v1.yaml` is at commit `184d0a9`
