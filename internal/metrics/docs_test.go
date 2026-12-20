@@ -11,6 +11,7 @@ import (
 	"github.com/angelia-dev/angelia/internal/dispatch"
 	"github.com/angelia-dev/angelia/internal/netguard"
 	"github.com/angelia-dev/angelia/internal/source"
+	"github.com/angelia-dev/angelia/internal/store"
 )
 
 // full returns a Metrics on which every angelia metric has a sample.
@@ -23,6 +24,7 @@ func full(t *testing.T) *Metrics {
 	m.CheckLag(time.Second)
 	m.UILogin("github", "success")
 	m.AttemptFinished(dispatch.OutcomeDelivered)
+	m.Pruned(store.PruneResult{Events: 1})
 	m.RateLimitWait("pypi.org", time.Second)
 	m.ServerPause("pypi.org", netguard.PauseRetryAfter)
 	m.Response("pypi.org", netguard.ClassOK)

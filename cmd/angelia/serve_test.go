@@ -81,7 +81,7 @@ func TestServeRolesFlagAndGracefulExit(t *testing.T) {
 			t.Errorf("missing log line for %s: %s", r, out)
 		}
 	}
-	for _, r := range []string{"api", "scheduler"} {
+	for _, r := range []string{"api", "scheduler", "housekeeping"} {
 		if strings.Contains(out, `"role":"`+r+`"`) {
 			t.Errorf("unexpected role %s started", r)
 		}

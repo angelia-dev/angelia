@@ -178,8 +178,23 @@ func (s *Store) FinishDelivery(ctx context.Context, f store.DeliveryFinish, hold
 // deliveries of its events, then the events left without deliveries. It
 // takes no advisory lock; the event_prune_seq trigger updates one row, so two
 // prunes queue on it (ADR 0028 §2).
-func (s *Store) PruneHistory(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
+//
+// The UI sessions are pruned even when the event part fails, and the errors of
+// both parts are joined. Unlike SQLite it does not pause between batches:
+// Postgres writers wait only on the rows a batch locks, not on the database.
+func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int) (store.PruneResult, error) {
 	batch = pruneBatchSize(batch)
+	res, err := s.pruneEvents(ctx, before, batch)
+	n, serr := s.pruneUISessions(ctx, sessionsBefore, batch)
+	res.UISessions = n
+	return res, errors.Join(err, serr)
+}
+
+// pruneEvents is the event part of PruneHistory.
+func (s *Store) pruneEvents(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
+	if before.IsZero() { // history.retention: 0, the event history is kept
+		return store.PruneResult{}, nil
+	}
 	cutoff := millis(before)
 	var res store.PruneResult
 	var after int64 // seq of the last event examined; 0 starts from the beginning
@@ -211,6 +226,26 @@ func (s *Store) PruneHistory(ctx context.Context, before time.Time, batch int) (
 		res.Deliveries += deliveries
 		res.Events += events
 		after = upTo
+	}
+}
+
+// pruneUISessions deletes the UI sessions that expired or were revoked before
+// the cutoff, batch rows per statement, until a statement deletes fewer. Each
+// statement is its own transaction. A zero before deletes nothing.
+func (s *Store) pruneUISessions(ctx context.Context, before time.Time, batch int) (int64, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	var total int64
+	for {
+		n, err := s.q.PruneUISessions(ctx, PruneUISessionsParams{Before: millis(before), Batch: maxRows(batch)})
+		if err != nil {
+			return total, wrap(err, "prune ui sessions", "")
+		}
+		total += n
+		if n < int64(batch) {
+			return total, nil
+		}
 	}
 }
 

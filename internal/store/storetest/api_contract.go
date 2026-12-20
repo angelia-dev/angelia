@@ -93,7 +93,7 @@ func testHighestPrunedSeq(t *testing.T, open opener) {
 		seq[e.ID] = e.Seq
 	}
 
-	_, err = s.PruneHistory(ctx, pruneBefore, 1)
+	_, err = s.PruneHistory(ctx, pruneBefore, time.Time{}, 1)
 	must(t, err)
 	// e1 and e3 are pruned; e2 waits for its pending delivery.
 	if n := got(); n != seq["e3"] {
@@ -101,7 +101,7 @@ func testHighestPrunedSeq(t *testing.T, open opener) {
 	}
 	// Pruning the older e2 later does not lower it.
 	deliverAll(t, s)
-	res, err := s.PruneHistory(ctx, pruneBefore, 0)
+	res, err := s.PruneHistory(ctx, pruneBefore, time.Time{}, 0)
 	must(t, err)
 	if res.Events != 1 {
 		t.Fatalf("second prune = %+v, want e2", res)
@@ -110,7 +110,7 @@ func testHighestPrunedSeq(t *testing.T, open opener) {
 		t.Fatalf("after pruning older e2 = %d, want %d", n, seq["e3"])
 	}
 	// A prune that deletes nothing leaves it alone.
-	_, err = s.PruneHistory(ctx, pruneBefore, 0)
+	_, err = s.PruneHistory(ctx, pruneBefore, time.Time{}, 0)
 	must(t, err)
 	if n := got(); n != seq["e3"] {
 		t.Fatalf("after empty prune = %d", n)

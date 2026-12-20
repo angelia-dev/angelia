@@ -172,7 +172,7 @@ func TestEventCursorExpired(t *testing.T) {
 	e.appendEvent(wid, event.TypePublished, "pypi", old.Add(time.Second))
 	pruned := e.appendEvent(wid, event.TypePublished, "pypi", old.Add(2*time.Second))
 	fresh := e.appendEvent(wid, event.TypePublished, "pypi", e.now)
-	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), 100); err != nil {
+	if _, err := e.st.PruneHistory(context.Background(), e.now.Add(-90*24*time.Hour), time.Time{}, 100); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/v1/events", "/v1/events/stream"} {

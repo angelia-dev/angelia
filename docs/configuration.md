@@ -51,6 +51,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 | `ui.access` | none | empty | list of `{github_user or github_id, role}` or `{provider, subject or email, role}`; `role` is `viewer`, `editor` or `admin` |
 | `ui.session.idle_timeout` | none | `12h` | duration, at least `15m`, at most `max_lifetime` |
 | `ui.session.max_lifetime` | none | `168h` | duration, at least `1m` |
+| `history.retention` | none | `2160h` (90 days) | duration of at least `24h` (Go units: `h`, `m`, `s`; no `d`), or `0` / `off` to keep the event history forever; see [Retention](#retention) |
 
 - `<kind>` in the `sources.*` keys is a built-in source kind or, with `kind` set, the name of a named
   instance of one (`npm-internal`). A watch selects either by its `source`. The settings of an instance are
@@ -133,6 +134,47 @@ On SQLite, run one process.
   start above 15 s, so that any two hosts stay within 30 s of each other. Keep the hosts synchronised (NTP).
 - **Watch file.** Several processes may start with the same `--watches` file: the applies take turns, and the
   database ends with the file's configuration once.
+- **Retention.** Every process that runs `scheduler` also runs the [retention job](#retention). Several of them
+  may prune at the same time: the deletes are batched and idempotent.
+
+### Retention
+
+The `scheduler` role runs a retention job about a minute after the start (plus up to a minute of jitter)
+and then every hour. It deletes, in short transactions of 500 events:
+
+- events created more than `history.retention` ago (default **90 days**), with their delivered and dead
+  deliveries. An event that still has
+  a pending or in-flight delivery is kept, with its deliveries, until they finish. Delivered and dead
+  deliveries follow their event's age, not the time they finished. Watches, targets, known versions and the
+  rest of the configuration are never pruned;
+- admin UI sessions that expired or were revoked more than **7 days** ago (by `expires_at` or the revocation
+  time).
+
+On SQLite the job pauses between two batches for as long as the batch took (at least 20 ms), so event appends
+and deliveries keep running during a large first prune. A run continues until nothing is due; there is no cap
+per run.
+
+What a pruned event takes with it: once the event is older than the retention, its dead deliveries can no longer be listed
+or replayed (`POST /v1/deliveries/{id}/replay`, `POST /v1/replays`), and a later yank of that version finds no
+original event and emits no `release.yanked` event, only an Info log
+([ADR 0018](adr/0018-yank-events-reference-the-original.md)).
+
+```yaml
+history:
+  retention: 720h   # 30 days; default 2160h (90 days); 0 or off keeps every event
+```
+
+`history.retention` is a duration of at least `24h`; a shorter one fails `angelia config check` and the start.
+Go duration units only: write `2160h` for 90 days (`90d` is refused). `0` or `off` turns the event pruning
+off: events and their deliveries are kept forever, the database grows with every release, and
+`GET /v1/events` serves the whole history. The UI session pruning (7 days) runs whatever the value, since
+sessions are not history. A shorter retention prunes the older events at the next run, and moves the
+`410 cursor-expired` point of the pull consumers with it; a longer one cannot bring back events already
+pruned. `angelia config check` prints the value on its last line. Each run that deleted something logs one
+`history pruned` line with the counts, and `angelia_pruned_rows_total` counts them
+([metrics](operations/metrics.md)); a failed run logs a warning and the next run tries again. A pull consumer
+or `GET /v1/events?after=` cursor that pointed into pruned events gets `410 cursor-expired` with `oldest_seq`, the oldest
+event kept; retention never waits for consumers. A process without the `scheduler` role prunes nothing.
 
 ## Outgoing HTTP and private networks
 
@@ -473,7 +515,9 @@ later. So that a session in use on another replica is not ended early, a session
 least `15m`. An open event stream (`GET /v1/events/stream`) re-checks its session every minute but does
 not count as use: only the request that opened it does, so a browser left on a stream still signs out
 at the idle timeout. Ended sessions (expired, idle or revoked) stay in the database and are listed with
-`include_ended=true`; they are not pruned yet. Admins list sessions
+`include_ended=true` until the [retention job](#retention) deletes them: 7 days after they were revoked, or
+7 days after their `expires_at` for the others (a session that ended idle is deleted 7 days after its
+`expires_at`, not 7 days after its idle end). Admins list sessions
 with `GET /v1/sessions` (active ones by default, `include_ended=true` for all) and revoke one with
 `DELETE /v1/sessions/{id}`. `GET /v1/me` describes the caller, token or session. Audit records name a
 session's principal as `github:<account id>`, which survives a rename of the login.
@@ -676,11 +720,12 @@ plugins in /var/lib/angelia/plugins: 1
       crates-mirror.example.com:8443  Authorization: <token from $CRATES_MIRROR_TOKEN>
       gitlab.example.com:443  PRIVATE-TOKEN: <token from $GITLAB_TOKEN, not set>
 secrets: no key configured (0 stored)
+history: events and deliveries pruned after 90 days (history.retention)
 ```
 
-An invalid `grants.yaml` or manifest fails the check with `invalid plugins: ...`. The last line reports
+An invalid `grants.yaml` or manifest fails the check with `invalid plugins: ...`. The `secrets` line reports
 the [secrets key](#stored-secrets) and how many stored secrets the database holds (read-only: the check
-never creates or migrates the database).
+never creates or migrates the database). The last line is the [event retention](#retention).
 
 ## Stored secrets
 
@@ -770,7 +815,7 @@ The startup check reads the store named by `database.dsn`, SQLite or Postgres, w
 `angelia serve` runs the selected roles in one process.
 
 - `--roles=api,scheduler,worker,dispatcher` (or `all`) overrides `roles` from the config. `all` cannot be combined with other roles.
-  - `scheduler` checks due targets through the sources (on its own pool of workers) and commits new versions, events and deliveries.
+  - `scheduler` checks due targets through the sources (on its own pool of workers) and commits new versions, events and deliveries. It also runs the [retention job](#retention) (logged as the role `housekeeping`).
   - `dispatcher` sends due deliveries through the sinks, with retries and backoff ([ADR 0017](adr/0017-dispatcher-delivery-leases-and-retries.md)).
   - `api` serves the REST API. `worker` does nothing of its own yet: checks run in the `scheduler` role.
 - Before any role starts, `serve` checks the [secrets key](#stored-secrets) against the stored secrets and, when a role opens the database (`api`, `scheduler`, `dispatcher`), refuses stored sinks that hold a literal value at a key their kind marks `x-angelia-secret` ([ADR 0024](adr/0024-secrets-encrypted-at-rest.md) §6).

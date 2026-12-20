@@ -13,3 +13,7 @@ roles: [all]
 log:
   format: json
   level: info
+
+# Events and their deliveries are pruned after 90 days by default (docs/configuration.md, Retention).
+# history:
+#   retention: 2160h   # a duration of at least 24h, or off to keep every event
