@@ -184,7 +184,7 @@ sink(id, kind, config_json)
 delivery(id, event_id, subscription_id, status, attempts, next_attempt_at, last_error)
 pending_release(watch_id, target_id, raw, held_at, release_json)                       -- versions held for cooldown, PK (watch_id, target_id, raw) (ADR 0012)
 ```
-Retention: `event` and `delivery` rows are pruned after N days (default 90). `version` is kept.
+Retention: `event` and `delivery` rows are pruned after 90 days, and ended `ui_session` rows after 7 days, by an hourly job of the `scheduler` role (`internal/housekeeping`, [configuration](configuration.md#retention)). `version` is kept.
 
 Store conventions ([ADR 0008](adr/0008-store-history-rows-and-event-cursor.md)): `event.seq` is the pull-API cursor; on Postgres it is commit-ordered by an advisory lock ([ADR 0028](adr/0028-postgres-event-cursor-and-write-concurrency.md) §1). History rows (`event`, `delivery`) keep `watch_id` and `subscription_id` without a foreign key, so a watch, subscription or sink can be deleted while its history is retained. Foreign keys remain between config tables and from `delivery` to `event`. Timestamps are unix milliseconds in UTC (`INTEGER` on SQLite, `BIGINT` on Postgres). Delivery status is one of `pending`, `in_flight`, `delivered`, `dead`.
 

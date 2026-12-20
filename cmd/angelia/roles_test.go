@@ -376,6 +376,10 @@ func TestServeWithoutAllowNetworksRefusesLoopbackSource(t *testing.T) {
 	if !strings.Contains(logs.String(), "check failed") {
 		t.Errorf("no check failure logged:\n%s", logs.String())
 	}
+	// The scheduler role brings the retention job (#307).
+	if !strings.Contains(logs.String(), `"role":"housekeeping"`) {
+		t.Errorf("the housekeeping role did not start:\n%s", logs.String())
+	}
 }
 
 // The netguard client serve builds takes http.allow_networks: a loopback
@@ -528,12 +532,20 @@ func TestPipelineRolesWiring(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	d := pipelineDeps{cfg: cfg, store: st, keys: keyring(t, 1), plugins: builtinPlugins(nil), log: slog.New(slog.DiscardHandler)}
 	p, err := newPipelineRoles(d, false, false)
-	if err != nil || p.scheduler != nil || p.dispatcher != nil {
+	if err != nil || p.scheduler != nil || p.dispatcher != nil || p.housekeeping != nil {
 		t.Fatalf("no role selected: %+v, %v", p, err)
 	}
+	// The retention job comes with the scheduler role only (#307).
+	p, err = newPipelineRoles(d, false, true)
+	if err != nil || p.housekeeping != nil {
+		t.Fatalf("dispatcher only: %+v, %v", p, err)
+	}
 	p, err = newPipelineRoles(d, true, true)
-	if err != nil || p.scheduler == nil || p.dispatcher == nil {
+	if err != nil || p.scheduler == nil || p.dispatcher == nil || p.housekeeping == nil {
 		t.Fatalf("both roles: %+v, %v", p, err)
+	}
+	if _, err := p.housekeeping.RunOnce(t.Context()); err != nil {
+		t.Fatalf("housekeeping on the SQLite store: %v", err)
 	}
 	dest, err := api.SinkDestinations(d.plugins)
 	if err != nil || dest[webhook.Kind] != "/url" {
