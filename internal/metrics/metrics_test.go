@@ -120,7 +120,7 @@ func TestCardinalityBounded(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"source": true, "result": true, "host": true, "outcome": true, "status": true, "version": true, "le": true,
-		"bucket": true, "origin": true, "reason": true, "class": true, "provider": true,
+		"bucket": true, "origin": true, "reason": true, "class": true, "provider": true, "kind": true,
 	}
 	series := 0
 	for _, f := range gather(t, m) {
@@ -164,6 +164,18 @@ func TestSchedulerMetrics(t *testing.T) {
 	}
 	m.CheckLag(-time.Second) // a check started early counts as no lag
 	mustHave(t, scrape(t, m), "angelia_check_lag_seconds_sum 92")
+}
+
+func TestPrunedRows(t *testing.T) {
+	m := New(nil)
+	mustHave(t, scrape(t, m), `angelia_pruned_rows_total{kind="ui_sessions"} 0`)
+	m.Pruned(store.PruneResult{Events: 3, Deliveries: 4})
+	m.Pruned(store.PruneResult{Events: 2, UISessions: 1})
+	mustHave(t, scrape(t, m),
+		`angelia_pruned_rows_total{kind="events"} 5`,
+		`angelia_pruned_rows_total{kind="deliveries"} 4`,
+		`angelia_pruned_rows_total{kind="ui_sessions"} 1`,
+	)
 }
 
 func TestDispatchMetrics(t *testing.T) {

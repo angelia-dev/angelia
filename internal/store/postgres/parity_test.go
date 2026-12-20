@@ -109,6 +109,7 @@ func TestSQLiteCatalogue(t *testing.T) {
 		"index api_token_active_name on api_token unique (name) where revoked_at is null",
 		"index event_watch_subject on event (watch_id,<expr>)",
 		"index delivery_held on delivery (subscription_id) where held_until is not null",
+		"index event_created_at_seq on event (created_at,seq)",
 		"index watch_name on watch unique (name)",
 		"trigger event_immutable on event before update",
 		"trigger subscription_generation_update on subscription after update",

@@ -86,6 +86,7 @@ type Config struct {
 	HTTP     HTTP              `yaml:"http"`
 	Sources  map[string]Source `yaml:"sources"`
 	API      API               `yaml:"api"`
+	History  History           `yaml:"history"`
 	// UI is the admin web UI (ADR 0033); see ui.go.
 	UI UI `yaml:"ui"`
 	// Exec defines the commands exec sinks may run (ADR 0042); see exec.go.
@@ -346,6 +347,7 @@ func Default() *Config {
 		PluginsDir: defaultPluginsDir(DefaultDSN),
 		Tokens:     map[string]secret{},
 		UI:         UI{Session: UISession{IdleTimeout: DefaultUIIdleTimeout, MaxLifetime: DefaultUIMaxLifetime}},
+		History:    History{Retention: Retention{Duration: DefaultHistoryRetention}},
 
 		pluginsDirDefault: true,
 	}
@@ -807,6 +809,7 @@ func (c *Config) Validate() error {
 		bad("api.bootstrap_token_file: must be a single-line path")
 	}
 	c.UI.validate(bad)
+	c.History.validate(bad)
 	return errors.Join(errs...)
 }
 

@@ -29,6 +29,18 @@ func newConfigCmd() *cobra.Command {
 	return cmd
 }
 
+// historyLine is the config check summary of history.retention.
+func historyLine(r config.Retention) string {
+	if r.Off() {
+		return "history: events and deliveries kept forever (history.retention: off)"
+	}
+	d := r.Duration.String()
+	if r.Duration%(24*time.Hour) == 0 {
+		d = fmt.Sprintf("%d days", r.Duration/(24*time.Hour))
+	}
+	return "history: events and deliveries pruned after " + d + " (history.retention)"
+}
+
 func newConfigCheckCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check",
@@ -103,7 +115,7 @@ func newConfigCheckCmd() *cobra.Command {
 				} else if err := printPlugins(w, cfg.PluginsDir, plugins); err != nil {
 					return err
 				}
-				_, err := fmt.Fprintln(w, secretsLine)
+				_, err := fmt.Fprintf(w, "%s\n%s\n", secretsLine, historyLine(cfg.History.Retention))
 				return err
 			}
 			watches, err := watchesPath(cmd)

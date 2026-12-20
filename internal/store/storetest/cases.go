@@ -68,6 +68,7 @@ func cases(e Engine) []testCase {
 		{"PruneHistoryPendingReleasedLater", testPruneHistoryPendingReleasedLater},
 		{"PruneHistoryRetention", testPruneHistoryRetention},
 		{"PruneHistoryTerminalDeliveryFollowsEventAge", testPruneHistoryTerminalDeliveryFollowsEventAge},
+		{"PruneHistoryUISessions", testPruneHistoryUISessions},
 		{"RecomputeTargetInterval", testRecomputeTargetInterval},
 		{"RoundTripAndValidation", testRoundTripAndValidation},
 		{"SecretCRUD", testSecretCRUD},

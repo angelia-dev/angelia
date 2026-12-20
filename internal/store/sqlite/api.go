@@ -142,11 +142,25 @@ func (s *Store) ListDeliveryPage(ctx context.Context, q store.DeliveryQuery) ([]
 	if !q.Until.IsZero() {
 		until = millis(q.Until)
 	}
-	rows, err := s.q.ListDeliveriesPage(ctx, ListDeliveriesPageParams{
+	p := ListDeliveriesPageParams{
 		// A nil SubscriptionIDs encodes as null: every subscription.
 		StatusesJson: jsonList(statuses), SubscriptionIdsJson: jsonList(q.SubscriptionIDs),
 		EventID: q.EventID, BeforeSeq: before, BeforeID: q.BeforeID, SinceMs: since, UntilMs: until, MaxRows: int64(q.Limit),
-	})
+	}
+	var rows []ListDeliveriesPageRow
+	var err error
+	if q.Since.IsZero() && q.Until.IsZero() {
+		rows, err = s.q.ListDeliveriesPage(ctx, p)
+	} else {
+		// With a window, event drives the join through event_created_at_seq
+		// (see ListDeliveriesPageWindow in queries.sql).
+		var wrows []ListDeliveriesPageWindowRow
+		wrows, err = s.q.ListDeliveriesPageWindow(ctx, ListDeliveriesPageWindowParams(p))
+		rows = make([]ListDeliveriesPageRow, len(wrows))
+		for i, r := range wrows {
+			rows[i] = ListDeliveriesPageRow(r)
+		}
+	}
 	if err != nil {
 		return nil, wrap(err, "list deliveries page", "")
 	}

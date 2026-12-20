@@ -141,8 +141,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 SELECT * FROM delivery WHERE event_id = ? ORDER BY id;
 
 -- name: PruneBatchEnd :many
--- There is no index on event.created_at, so this scans by seq from after_seq
--- and stops at batch matches. That is fine for a periodic job, not for a hot path.
+-- It scans by seq from after_seq and stops at batch matches, or reads
+-- event_created_at_seq (migration 00024) when the planner prefers it. That is
+-- fine for a periodic job, not for a hot path.
 SELECT seq FROM event WHERE seq > sqlc.arg(after_seq) AND created_at < sqlc.arg(before) ORDER BY seq LIMIT sqlc.arg(batch);
 
 -- name: PruneDeliveries :execrows
@@ -404,6 +405,27 @@ WHERE d.status IN (SELECT value FROM json_each(sqlc.arg(statuses_json)))
 ORDER BY e.seq DESC, d.id
 LIMIT sqlc.arg(max_rows);
 
+-- ListDeliveriesPage with a since/until window. The event table drives the
+-- join (CROSS JOIN fixes the loop order in SQLite), so the window is one range
+-- scan of event_created_at_seq (migration 00024) and each event's deliveries
+-- come from the (event_id, subscription_id) unique index. The planner does not
+-- pick that order for ListDeliveriesPage on its own: it starts from the status
+-- index and reads every delivery. The filters, the order and the parameters
+-- are the same, so both queries return the same rows and the Go code converts
+-- one parameter struct into the other.
+-- name: ListDeliveriesPageWindow :many
+SELECT sqlc.embed(d), e.seq AS event_seq
+FROM event e CROSS JOIN delivery d
+WHERE d.event_id = e.id
+  AND d.status IN (SELECT value FROM json_each(sqlc.arg(statuses_json)))
+  AND (CAST(sqlc.arg(subscription_ids_json) AS TEXT) = 'null'
+       OR d.subscription_id IN (SELECT value FROM json_each(sqlc.arg(subscription_ids_json))))
+  AND (CAST(sqlc.arg(event_id) AS TEXT) = '' OR d.event_id = sqlc.arg(event_id))
+  AND (e.seq < sqlc.arg(before_seq) OR (e.seq = sqlc.arg(before_seq) AND d.id > sqlc.arg(before_id)))
+  AND e.created_at >= sqlc.arg(since_ms) AND e.created_at < sqlc.arg(until_ms)
+ORDER BY e.seq DESC, d.id
+LIMIT sqlc.arg(max_rows);
+
 -- name: ListReplayCandidates :many
 SELECT sqlc.embed(d), e.seq AS event_seq, e.payload_json
 FROM delivery d JOIN event e ON e.id = d.event_id
@@ -551,6 +573,15 @@ WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 -- name: TouchUISession :exec
 UPDATE ui_session SET last_seen_at = max(last_seen_at, CAST(sqlc.arg(seen_at) AS INTEGER))
 WHERE id = sqlc.arg(id);
+
+-- Deletes up to batch sessions that ended before the cutoff: expired, or
+-- revoked (story #307). The history prune calls it until fewer than batch go.
+-- name: PruneUISessions :execrows
+DELETE FROM ui_session WHERE id IN (
+  SELECT id FROM ui_session
+  WHERE expires_at < CAST(sqlc.arg(before) AS INTEGER) OR revoked_at < CAST(sqlc.arg(before) AS INTEGER)
+  ORDER BY id LIMIT sqlc.arg(batch)
+);
 
 -- A pin is written once: a second pin of the same login keeps the first.
 -- name: InsertUIIdentityPin :exec

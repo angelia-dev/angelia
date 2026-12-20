@@ -1621,6 +1621,94 @@ func (q *Queries) ListDeliveriesPage(ctx context.Context, arg ListDeliveriesPage
 	return items, nil
 }
 
+const listDeliveriesPageWindow = `-- name: ListDeliveriesPageWindow :many
+SELECT d.id, d.event_id, d.subscription_id, d.status, d.attempts, d.next_attempt_at, d.last_error, d.held_until, d.hold_started_at, d.hold_watch_cooldown_ms, d.hold_prerelease, d.hold_watch_id, d.hold_raw, d.hold_input, d.traceparent, d.replay_base_attempts, e.seq AS event_seq
+FROM event e CROSS JOIN delivery d
+WHERE d.event_id = e.id
+  AND d.status IN (SELECT value FROM json_each(?1))
+  AND (CAST(?2 AS TEXT) = 'null'
+       OR d.subscription_id IN (SELECT value FROM json_each(?2)))
+  AND (CAST(?3 AS TEXT) = '' OR d.event_id = ?3)
+  AND (e.seq < ?4 OR (e.seq = ?4 AND d.id > ?5))
+  AND e.created_at >= ?6 AND e.created_at < ?7
+ORDER BY e.seq DESC, d.id
+LIMIT ?8
+`
+
+type ListDeliveriesPageWindowParams struct {
+	StatusesJson        interface{}
+	SubscriptionIdsJson string
+	EventID             string
+	BeforeSeq           int64
+	BeforeID            string
+	SinceMs             int64
+	UntilMs             int64
+	MaxRows             int64
+}
+
+type ListDeliveriesPageWindowRow struct {
+	Delivery Delivery
+	EventSeq int64
+}
+
+// ListDeliveriesPage with a since/until window. The event table drives the
+// join (CROSS JOIN fixes the loop order in SQLite), so the window is one range
+// scan of event_created_at_seq (migration 00024) and each event's deliveries
+// come from the (event_id, subscription_id) unique index. The planner does not
+// pick that order for ListDeliveriesPage on its own: it starts from the status
+// index and reads every delivery. The filters, the order and the parameters
+// are the same, so both queries return the same rows and the Go code converts
+// one parameter struct into the other.
+func (q *Queries) ListDeliveriesPageWindow(ctx context.Context, arg ListDeliveriesPageWindowParams) ([]ListDeliveriesPageWindowRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDeliveriesPageWindow,
+		arg.StatusesJson,
+		arg.SubscriptionIdsJson,
+		arg.EventID,
+		arg.BeforeSeq,
+		arg.BeforeID,
+		arg.SinceMs,
+		arg.UntilMs,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeliveriesPageWindowRow
+	for rows.Next() {
+		var i ListDeliveriesPageWindowRow
+		if err := rows.Scan(
+			&i.Delivery.ID,
+			&i.Delivery.EventID,
+			&i.Delivery.SubscriptionID,
+			&i.Delivery.Status,
+			&i.Delivery.Attempts,
+			&i.Delivery.NextAttemptAt,
+			&i.Delivery.LastError,
+			&i.Delivery.HeldUntil,
+			&i.Delivery.HoldStartedAt,
+			&i.Delivery.HoldWatchCooldownMs,
+			&i.Delivery.HoldPrerelease,
+			&i.Delivery.HoldWatchID,
+			&i.Delivery.HoldRaw,
+			&i.Delivery.HoldInput,
+			&i.Delivery.Traceparent,
+			&i.Delivery.ReplayBaseAttempts,
+			&i.EventSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEventsAfter = `-- name: ListEventsAfter :many
 SELECT seq, id, watch_id, type, payload_json, created_at, ref_event_id FROM event WHERE seq > ? ORDER BY seq LIMIT ?
 `
@@ -2571,8 +2659,9 @@ type PruneBatchEndParams struct {
 	Batch    int64
 }
 
-// There is no index on event.created_at, so this scans by seq from after_seq
-// and stops at batch matches. That is fine for a periodic job, not for a hot path.
+// It scans by seq from after_seq and stops at batch matches, or reads
+// event_created_at_seq (migration 00024) when the planner prefers it. That is
+// fine for a periodic job, not for a hot path.
 func (q *Queries) PruneBatchEnd(ctx context.Context, arg PruneBatchEndParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, pruneBatchEnd, arg.AfterSeq, arg.Before, arg.Batch)
 	if err != nil {
@@ -2636,6 +2725,29 @@ type PruneEventsParams struct {
 
 func (q *Queries) PruneEvents(ctx context.Context, arg PruneEventsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, pruneEvents, arg.AfterSeq, arg.UpToSeq, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const pruneUISessions = `-- name: PruneUISessions :execrows
+DELETE FROM ui_session WHERE id IN (
+  SELECT id FROM ui_session
+  WHERE expires_at < CAST(?1 AS INTEGER) OR revoked_at < CAST(?1 AS INTEGER)
+  ORDER BY id LIMIT ?2
+)
+`
+
+type PruneUISessionsParams struct {
+	Before int64
+	Batch  int64
+}
+
+// Deletes up to batch sessions that ended before the cutoff: expired, or
+// revoked (story #307). The history prune calls it until fewer than batch go.
+func (q *Queries) PruneUISessions(ctx context.Context, arg PruneUISessionsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneUISessions, arg.Before, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
