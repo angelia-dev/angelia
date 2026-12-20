@@ -22,6 +22,9 @@ Both commands read `database.dsn` from the instance configuration (`--config` or
 **`angelia backup`** writes a consistent snapshot of the database to a new file with SQLite's
 `VACUUM INTO`. It runs **while `angelia serve` runs**: the snapshot is one read transaction, and the
 server keeps writing (WAL mode). The command never overwrites a file, and never creates the database.
+The snapshot is created with mode `0600`, owned by the user running the command (it holds the
+encrypted secrets and the API token hashes), and synced to disk with its directory. Run `backup` and
+`restore` as the service user, so that `serve` can read the restored file.
 After writing, it opens the snapshot read-only and runs `PRAGMA integrity_check`; a snapshot that fails
 is removed and the command fails. Do not copy the `.db` file by hand while the server runs: without
 its `-wal` file the copy can miss recent writes or be inconsistent.
@@ -36,7 +39,9 @@ without waiting). It checks the snapshot before touching anything:
 
 An existing database is replaced only with `--force`. The snapshot is copied to a temporary file next
 to the database, synced, and renamed over it; the old database's `-wal` and `-shm` files are removed
-first, so they cannot be replayed onto the restored file. Then start `angelia serve` again.
+first, so they cannot be replayed onto the restored file. The new file keeps the old database's mode.
+The lock check only covers the moment it runs: keep `serve` stopped until the restore has finished.
+Then start `angelia serve` again.
 
 Restore the secrets key that was in use when the snapshot was taken. If the key has been rotated since,
 keep the old key in `secrets.previous_key_files` until `angelia secrets rotate` has re-encrypted the
@@ -49,8 +54,9 @@ restored rows ([Rotating the key](../configuration.md#rotating-the-key)).
 15 3 * * * angelia angelia backup --config /etc/angelia/angelia.yaml --out /var/backups/angelia/angelia-$(date +\%F).db && find /var/backups/angelia -name 'angelia-*.db' -mtime +14 -delete
 ```
 
-The directory must exist and be writable by the service user. Copy the snapshots off the host; keep
-the key file elsewhere.
+The directory must exist and be writable by the service user. The snapshots are `0600` and owned by
+the user in the cron line (`angelia`): copy them off the host as that user or root. Keep the key file
+elsewhere.
 
 To restore:
 
@@ -76,11 +82,14 @@ docker compose cp angelia:/var/lib/angelia/backup-$day.db ./angelia-$day.db
 the volume from a one-shot container, such as
 `docker compose run --rm --no-deps volume-init sh -c 'rm -f /var/lib/angelia/backup-*.db'` once they are copied.
 
-To restore, stop the server and run the command in a one-off container on the same volume:
+To restore, copy the snapshot into the volume while the server still runs, give the volume back to
+the image user (`volume-init` chowns `/var/lib/angelia` to 65532, so the copied file is readable),
+then stop the server and run the command in a one-off container on the same volume:
 
 ```
-docker compose stop angelia
 docker compose cp ./angelia-2026-12-19.db angelia:/var/lib/angelia/restore.db
+docker compose run --rm --no-deps volume-init
+docker compose stop angelia
 docker compose run --rm --no-deps angelia restore --config /etc/angelia/angelia.yaml --from /var/lib/angelia/restore.db --force
 docker compose start angelia
 ```

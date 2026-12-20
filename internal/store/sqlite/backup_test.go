@@ -14,7 +14,7 @@ import (
 // countRows counts the rows of table in the database file at path, read-only.
 func countRows(t *testing.T, path, table string) int {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := sql.Open("sqlite", fileURI(path)+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,11 +37,21 @@ func TestBackupWhileWriting(t *testing.T) {
 	}
 	wctx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
+	started := make(chan struct{})
 	wg.Go(func() {
+		first := true
 		for wctx.Err() == nil {
-			_, _ = s.db.ExecContext(wctx, `INSERT INTO pairs VALUES (1), (2)`)
+			if _, err := s.db.ExecContext(wctx, `INSERT INTO pairs VALUES (1), (2)`); err == nil && first {
+				first = false
+				close(started)
+			}
 		}
 	})
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	out := filepath.Join(t.TempDir(), "snap.db")
 	v, err := Backup(ctx, path, out)
 	stop()
@@ -53,8 +63,12 @@ func TestBackupWhileWriting(t *testing.T) {
 	if v != head || head == 0 {
 		t.Fatalf("snapshot version %d, head %d", v, head)
 	}
-	if n := countRows(t, out, "pairs"); n%2 != 0 {
-		t.Fatalf("torn snapshot: %d rows", n)
+	if n := countRows(t, out, "pairs"); n == 0 || n%2 != 0 {
+		t.Fatalf("torn or empty snapshot: %d rows", n)
+	}
+	// The snapshot holds the stored secrets: never world-readable.
+	if fi, err := os.Stat(out); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("snapshot mode: %v %v, want 0600", fi.Mode(), err)
 	}
 	if _, err := CheckFile(ctx, out); err != nil {
 		t.Fatal(err)
@@ -63,8 +77,20 @@ func TestBackupWhileWriting(t *testing.T) {
 	if _, err := Backup(ctx, path, out); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("second backup over %s: %v", out, err)
 	}
-	if _, err := Backup(ctx, filepath.Join(t.TempDir(), "missing.db"), out+"2"); !errors.Is(err, ErrNoDatabase) {
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	if _, err := Backup(ctx, missing, out+"2"); !errors.Is(err, ErrNoDatabase) {
 		t.Fatalf("missing source: %v", err)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a backup of a missing source created it: %v", err)
+	}
+	// A relative --out that looks like a URI is a plain file name.
+	t.Chdir(t.TempDir())
+	if _, err := Backup(ctx, path, "file:rel.db?mode=memory"); err != nil {
+		t.Fatalf("relative URI-like --out: %v", err)
+	}
+	if _, err := CheckFile(ctx, filepath.Join(".", "file:rel.db?mode=memory")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -93,6 +119,11 @@ func TestRestore(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The restored file keeps the old file's mode.
+	const dstMode = 0o640
+	if err := os.Chmod(path, dstMode); err != nil {
+		t.Fatal(err)
+	}
 	// A stale WAL next to the target must not survive the restore.
 	if err := os.WriteFile(path+"-wal", []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
@@ -102,6 +133,9 @@ func TestRestore(t *testing.T) {
 	}
 	if _, err := os.Stat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale -wal left: %v", err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != dstMode {
+		t.Fatalf("restored mode %v (%v), want the old file's %v", fi.Mode(), err, dstMode)
 	}
 	if n := countRows(t, path, "marker"); n != 1 {
 		t.Fatalf("restored %d marker rows, want the snapshot's 1", n)
