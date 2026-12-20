@@ -30,7 +30,8 @@ services:
   # the DSN unescaped, so use hex only (or URL-encode it). It is visible in `docker inspect`
   # of this container. sslmode=disable is for this private compose network only.
   angelia:
-    image: ghcr.io/angelia-dev/angelia:0.2.0
+    # Pinned by tag. Append the verified @sha256: digest once v0.3.0 is published (see ../README.md).
+    image: ghcr.io/angelia-dev/angelia:0.3.0
     command:
       - serve
       - --config

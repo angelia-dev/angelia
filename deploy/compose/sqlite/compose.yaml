@@ -17,7 +17,8 @@ services:
     restart: "no"
 
   angelia:
-    image: ghcr.io/angelia-dev/angelia:0.2.0
+    # Pinned by tag. Append the verified @sha256: digest once v0.3.0 is published (see ../README.md).
+    image: ghcr.io/angelia-dev/angelia:0.3.0
     command:
       - serve
       - --config
