@@ -170,8 +170,20 @@ func (s *Store) FinishDelivery(ctx context.Context, f store.DeliveryFinish, hold
 // deliveries of its events, then the events left without deliveries. It
 // takes no advisory lock; the event_prune_seq trigger updates one row, so two
 // prunes queue on it (ADR 0028 §2).
+//
+// The UI sessions are pruned even when the event part fails, and the errors of
+// both parts are joined. Unlike SQLite it does not pause between batches:
+// Postgres writers wait only on the rows a batch locks, not on the database.
 func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int) (store.PruneResult, error) {
 	batch = pruneBatchSize(batch)
+	res, err := s.pruneEvents(ctx, before, batch)
+	n, serr := s.pruneUISessions(ctx, sessionsBefore, batch)
+	res.UISessions = n
+	return res, errors.Join(err, serr)
+}
+
+// pruneEvents is the event part of PruneHistory.
+func (s *Store) pruneEvents(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
 	cutoff := millis(before)
 	var res store.PruneResult
 	var after int64 // seq of the last event examined; 0 starts from the beginning
@@ -198,9 +210,7 @@ func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Ti
 			return res, err
 		}
 		if upTo == 0 {
-			n, err := s.pruneUISessions(ctx, sessionsBefore, batch)
-			res.UISessions = n
-			return res, err
+			return res, nil
 		}
 		res.Deliveries += deliveries
 		res.Events += events

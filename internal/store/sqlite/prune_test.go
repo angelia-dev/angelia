@@ -1,8 +1,11 @@
 package sqlite
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,7 +66,7 @@ func TestPruneHistoryWritersBetweenBatches(t *testing.T) {
 	}
 
 	batches := 0
-	res, err := s.pruneHistory(ctx, pruneBefore, time.Time{}, 2, func() {
+	res, err := s.pruneHistory(ctx, pruneBefore, time.Time{}, 2, time.Millisecond, func() {
 		batches++
 		// A writer runs now. If the prune still held the write lock, this
 		// insert would fail with a busy error after the busy timeout.
@@ -101,5 +104,65 @@ func TestPruneBatchSize(t *testing.T) {
 		if got := pruneBatchSize(in); got != want {
 			t.Errorf("pruneBatchSize(%d) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// TestPruneHistoryYieldsBetweenBatches: after each full batch the prune pauses
+// for at least minYield, so writers queued on SQLite's lock run between
+// batches. A batch with fewer candidates ends the prune without a pause, and a
+// cancelled context ends the pause at once.
+func TestPruneHistoryYieldsBetweenBatches(t *testing.T) {
+	s, _ := openTest(t)
+	seed(t, s)
+	ctx := t.Context()
+	for i := range 5 {
+		id := fmt.Sprintf("e%d", i)
+		must(t, s.AppendEvent(ctx, eventAt(id, pruneOld), []store.Delivery{
+			deliveryWith("d-"+id, id, "s1", store.DeliveryDelivered),
+		}))
+	}
+	const yield = 40 * time.Millisecond
+	start := time.Now()
+	res, err := s.pruneHistory(ctx, pruneBefore, time.Time{}, 2, yield, nil)
+	must(t, err)
+	// Batches of 2, 2 and 1: two full batches, two pauses.
+	if took := time.Since(start); res.Events != 5 || took < 2*yield {
+		t.Fatalf("prune = %+v in %v, want 5 events in at least %v", res, took, 2*yield)
+	}
+
+	for i := range 4 {
+		id := fmt.Sprintf("f%d", i)
+		must(t, s.AppendEvent(ctx, eventAt(id, pruneOld), []store.Delivery{
+			deliveryWith("d-"+id, id, "s1", store.DeliveryDelivered),
+		}))
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	start = time.Now()
+	res, err = s.pruneHistory(cctx, pruneBefore, time.Time{}, 2, time.Hour, cancel)
+	if !errors.Is(err, context.Canceled) || res.Events != 2 || time.Since(start) > 10*time.Second {
+		t.Fatalf("cancelled during the pause: prune = %+v, %v", res, err)
+	}
+}
+
+// TestPruneHistorySessionsAfterEventFailure: a failing event part does not
+// stop the UI session prune, and the prune returns the event error.
+func TestPruneHistorySessionsAfterEventFailure(t *testing.T) {
+	s, _ := openTest(t)
+	seed(t, s)
+	ctx := t.Context()
+	must(t, s.AppendEvent(ctx, eventAt("e1", pruneOld), []store.Delivery{deliveryWith("d-e1", "e1", "s1", store.DeliveryDelivered)}))
+	_, err := s.db.ExecContext(ctx, `CREATE TRIGGER test_no_event_delete BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 'event delete refused'); END`)
+	must(t, err)
+	created := t0.Add(-30 * 24 * time.Hour)
+	must(t, s.CreateUISession(ctx, store.UISession{
+		ID: "01OLDSESSION", Hash: make([]byte, 32), Provider: "github", Subject: "1", Login: "someone",
+		CreatedAt: created, LastSeenAt: created, ExpiresAt: created.Add(24 * time.Hour),
+	}))
+	res, err := s.PruneHistory(ctx, pruneBefore, t0.Add(-store.UISessionRetention), 0)
+	if err == nil || !strings.Contains(err.Error(), "event delete refused") {
+		t.Fatalf("err = %v, want the event delete error", err)
+	}
+	if res.UISessions != 1 || res.Events != 0 {
+		t.Fatalf("prune = %+v, want 1 UI session and no event", res)
 	}
 }

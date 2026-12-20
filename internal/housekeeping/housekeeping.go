@@ -7,6 +7,12 @@
 // scheduler replicas may each run it: PruneHistory deletes in short batches
 // and its deletes are idempotent (a row deleted by one replica is simply not
 // found by the other), so no lease is needed.
+//
+// One run prunes everything that is due, however long the backlog (a first
+// run on an old install may delete months of history); there is no cap of
+// batches per run. On SQLite, the one engine with a single writer, the store
+// pauses between batches for as long as each batch took, so the writers
+// (event appends, delivery leases) keep at least half of the time.
 package housekeeping
 
 import (
@@ -117,7 +123,7 @@ func (j *Job) Run(ctx context.Context) error {
 // ago. It logs one Info line when it deleted something and a Warn line on
 // error (unless ctx was cancelled), and returns what PruneHistory returned.
 func (j *Job) RunOnce(ctx context.Context) (store.PruneResult, error) {
-	now := j.opts.Now()
+	now, started := j.opts.Now(), time.Now()
 	res, err := j.store.PruneHistory(ctx, now.Add(-j.opts.Retention), now.Add(-j.opts.SessionRetention), j.opts.Batch)
 	// A failed run may still have committed some batches: count them.
 	if j.opts.Metrics != nil {
@@ -126,7 +132,7 @@ func (j *Job) RunOnce(ctx context.Context) (store.PruneResult, error) {
 	if res.Events > 0 || res.Deliveries > 0 || res.UISessions > 0 {
 		j.opts.Logger.Info("history pruned",
 			"events", res.Events, "deliveries", res.Deliveries, "ui_sessions", res.UISessions,
-			"retention", j.opts.Retention.String(), "duration", time.Since(now).Round(time.Millisecond).String())
+			"retention", j.opts.Retention.String(), "duration", time.Since(started).Round(time.Millisecond).String())
 	}
 	if err != nil && ctx.Err() == nil {
 		j.opts.Logger.Warn("prune history failed; retrying at the next run", "error", err, "next_in", j.opts.Interval.String())

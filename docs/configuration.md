@@ -143,7 +143,17 @@ and then every hour. It deletes, in short transactions of 500 events:
   a pending or in-flight delivery is kept, with its deliveries, until they finish. Delivered and dead
   deliveries follow their event's age, not the time they finished. Watches, targets, known versions and the
   rest of the configuration are never pruned;
-- admin UI sessions that expired or were revoked more than **7 days** ago.
+- admin UI sessions that expired or were revoked more than **7 days** ago (by `expires_at` or the revocation
+  time).
+
+On SQLite the job pauses between two batches for as long as the batch took (at least 20 ms), so event appends
+and deliveries keep running during a large first prune. A run continues until nothing is due; there is no cap
+per run.
+
+What a pruned event takes with it: once the event is 90 days old, its dead deliveries can no longer be listed
+or replayed (`POST /v1/deliveries/{id}/replay`, `POST /v1/replays`), and a later yank of that version finds no
+original event and emits no `release.yanked` event, only an Info log
+([ADR 0018](adr/0018-yank-events-reference-the-original.md)).
 
 The periods are fixed: there is no configuration key for them yet. Each run that deleted something logs one
 `history pruned` line with the counts, and `angelia_pruned_rows_total` counts them
@@ -490,7 +500,9 @@ later. So that a session in use on another replica is not ended early, a session
 least `15m`. An open event stream (`GET /v1/events/stream`) re-checks its session every minute but does
 not count as use: only the request that opened it does, so a browser left on a stream still signs out
 at the idle timeout. Ended sessions (expired, idle or revoked) stay in the database and are listed with
-`include_ended=true` until the [retention job](#retention) deletes them, 7 days after they ended. Admins list sessions
+`include_ended=true` until the [retention job](#retention) deletes them: 7 days after they were revoked, or
+7 days after their `expires_at` for the others (a session that ended idle is deleted 7 days after its
+`expires_at`, not 7 days after its idle end). Admins list sessions
 with `GET /v1/sessions` (active ones by default, `include_ended=true` for all) and revoke one with
 `DELETE /v1/sessions/{id}`. `GET /v1/me` describes the caller, token or session. Audit records name a
 session's principal as `github:<account id>`, which survives a rename of the login.
