@@ -1,6 +1,7 @@
 # ADR 0046: The `github-release` source probes the tags listing conditionally and reads the releases listing only when a tag changed, a new tag has no release yet, or 6 hours have passed
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20, maintainer, with the recommended answers to Q1–Q4; step 1's measurement and
+  the benchmark re-run are still to be run)
 - **Date:** 2026-12-20
 - **Story:** angelia-dev/angelia#228
 
@@ -27,8 +28,9 @@ to 100 releases with counters that move without a release: each asset's `downloa
 this ADR ([bench/results/etag-evidence-2026-12-20.md](../../bench/results/etag-evidence-2026-12-20.md))
 shows that:
 
-- the ETag is stable when nothing changes (four 304s in 9 minutes on our own repository), so
-  the source's ETag handling is not at fault;
+- the ETag is stable when nothing changes (on our own repository, four 304s in 9 minutes on the
+  releases listing, and one each on `releases/latest` and `tags`), so the source's ETag handling is
+  not at fault;
 - the releases page is large (231 KB for 8 releases with 15 assets) and full of counters, while
   the tags page (3.4 KB) carries only `name`, `commit`, `node_id` and the archive URLs;
 - `releases/latest` and `tags` both answer 304 on an unchanged repository, and also send
@@ -63,27 +65,37 @@ nothing changed. Any option below fits it: no interface change and no core chang
    on 100 repositories (25 per bucket): round-2 304 rate per endpoint (`releases?per_page=100`,
    `releases?per_page=10`, `releases/latest`, `tags?per_page=100`) and the JSON paths that changed in
    listings that answered 200 without a new release. Record the figures on #228 and keep a few body
-   pairs as fixtures. If `releases?per_page=10` reaches a 304 rate of 90% or more there, use
-   option B below instead (it opens no correctness gap); otherwise go on with this decision.
+   pairs as fixtures. Add a round 3, 6 hours after round 1: `releases?per_page=100` with the
+   round-1 ETag, which gives the slow lane's 200 rate after 6 hours. If `releases?per_page=10`
+   reaches a round-2 304 rate of 90% or more there, use option B below instead (it opens no new kind
+   of gap: it narrows page 1 from 100 to 10 releases; the daily rescan still bounds the rest);
+   otherwise go on with this decision.
 
 2. **Probe: the tags listing, conditionally.** Each check first sends
    `GET /repos/{o}/{r}/tags?per_page=100` (page 1) with the stored tags ETag. It is kept in
-   `FetchState.ETag`; the releases listing's ETag moves into the cursor.
+   `FetchState.ETag`, and `FetchState.LastModified` holds the tags listing's `Last-Modified`; the
+   releases listing's ETag moves into the cursor.
 
 3. **Read the releases listing** (page 1 conditionally with its own ETag, then pages as today)
    when any of these holds, and only then:
    - the tags probe answered 200 (a tag was added, removed or moved);
    - the cursor holds a **pending tag**: a tag that appeared on page 1 of the tags listing since the
      previous probe and has no published release yet, first seen less than 72 hours ago (this
-     covers CI that pushes the tag and creates the release minutes later, and drafts published
-     after the tag exists); a pending tag leaves the set when a published release with that tag is
-     seen, or at 72 hours;
+     covers CI that pushes the tag and creates the release minutes later, and a draft created on an
+     existing tag and published later; publishing a draft whose tag does not exist yet creates the
+     tag, which the probe sees). A pending tag leaves the set when it is **seen**: a published
+     release with that `tag_name` is on a releases page decoded by this source. A releases 304
+     decodes nothing, so the tag stays pending (each check then sends one conditional releases
+     read, free when it answers 304). It also leaves the set at 72 hours;
    - the releases listing was last read 6 hours ago or more (**the slow lane**: it bounds the
      delay for what the probe cannot see, such as a new tag that sorts below page 1 of a
      repository with more than 100 tags, which is typical of maintenance lines like
-     `kubernetes v1.29.x`, or a draft published more than 72 hours after its tag);
+     `kubernetes v1.29.x`, or a draft on an existing tag published more than 72 hours after it);
    - the daily full rescan is due (unchanged: every page, no validators);
-   - there is no tags ETag yet, or the tags probe failed or answered 404 or an empty list.
+   - there is no tags ETag yet, or the tags probe failed or answered 404.
+
+   An empty tags list is not a condition: a repository without tags has no published release, so
+   its releases listing is read only on the daily full rescan.
 
 4. **`NotModified`** is returned only when the tags probe answered 304 and none of the conditions
    of step 3 holds, or when the releases listing was read and answered 304. A 304 on the tags probe
@@ -93,8 +105,9 @@ nothing changed. Any option below fits it: no interface change and no core chang
 5. **Cursor.** The cursor JSON gains `rel_etag` (the releases page-1 ETag), `rel_at` (unix time of
    the last releases read), `tags` (a 64-bit hash of each name on page 1 of the tags listing, to find
    new names; at most 100 entries) and `pending` (tag name to first-seen unix time). Old cursors
-   still parse: with no `tags` field, the first check reads both listings and records them, without
-   marking any tag pending.
+   still parse: with no `tags` field, the stored `FetchState.ETag` is the releases ETag and moves to
+   `rel_etag`; the first check sends the tags probe without validators and the releases read with
+   `rel_etag`, records both, and marks no tag pending.
 
 6. **Metric for the re-run.** Benchmark 3 is judged on **charged requests per check** after the
    first cycle: the window's charged responses (every class but 304) divided by its checks (ok +
@@ -110,9 +123,10 @@ nothing changed. Any option below fits it: no interface change and no core chang
 ### Positive
 
 - The probe's body has no counters, so a repository without new tags answers 304 however popular
-  its downloads are. Expected cost: about 2 charged requests per tag change, plus the slow lane at
-  one releases read every 6 hours (≤ 1/6 × today's 0.41 ≈ 0.07 per check at one hour), plus pending
-  windows. The estimate is 0.08 to 0.12 charged per check; the re-run gives the figure.
+  its downloads are. Expected cost: about 2 charged requests per tag change, plus the slow lane: one
+  conditional releases read every 6 hours. Its 200 rate after 6 hours is at least the 1-hour figure
+  (0.41), so it costs 0.07 to about 0.17 per check at one hour, plus pending windows. Step 1
+  measures the 6-hour rate; the re-run gives the figure.
 - The probe body is small (a few KB against hundreds), which also cuts decode work and bandwidth.
 - No contract change: `FetchState` stays opaque, the cursor format is internal and backward
   compatible, and the core sees the same `Result`.
@@ -124,8 +138,9 @@ nothing changed. Any option below fits it: no interface change and no core chang
 
 - **A new correctness gap, bounded at 6 hours** instead of one interval: a release whose tag sorts
   below page 1 of the tags listing (repositories with more than 100 tags; GitHub's tags listing has
-  no creation order, see [githubtag](../../internal/source/githubtag/doc.go)), and a draft published
-  more than 72 hours after its tag was pushed. Today both are seen at the next check.
+  no creation order, see [githubtag](../../internal/source/githubtag/doc.go)), and a draft created on
+  an existing tag and published more than 72 hours after that tag was pushed. Today both are seen at
+  the next check.
 - **It does not raise how many repositories one instance can watch.** angelia's limiter for
   api.github.com counts every request sent, 304 included, so at one hour it allows about 5,000
   checks today and about 4,000 with this decision (1.1 to 1.3 sent per check). What the decision
@@ -133,33 +148,33 @@ nothing changed. Any option below fits it: no interface change and no core chang
   operator's other tools) and headroom against the 403/429 that #64 guards against. See Q4.
 - More requests sent: 1 per check plus a releases read when step 3 says so, about 1.1 to 1.3 per
   check; each repository that tags without releasing (some monorepos, nightly tags) pays a releases
-  read on every check for 72 hours after each tag, never more than today's cost plus the free probe.
+  read on every check for 72 hours after each tag, never more than today's cost plus one probe
+  (free when it answers 304).
+- GitHub's listings answer `Vary: Authorization`: changing the source's token costs one charged 200
+  per repository (both ETags start over).
 - More state in the cursor (up to about 1 KB per target in `fetch_state_json`) and a more involved
   `List`: the tests need recorded tags and releases fixtures for every branch of step 3.
 - The bench ETag hit rate changes meaning (a probe 304 counts as not modified), hence the move to
   charged requests per check.
 
-### Open questions
+### Decided with the maintainer (2026-12-20)
 
-For the maintainer:
+- **Q1, the slow lane: 6 hours.** The cost figures above are estimates, to be replaced by step 1's
+  6-hour figure. If the ≤ 0.10 target is missed with 6 hours, keep 6 hours and set the target to the
+  measured figure.
+- **Q2, the pending window: 72 hours** (covers a draft reviewed over a weekend).
+- **Q3, option B** replaces the tags probe if step 1 measures ≥ 90% round-2 304s for
+  `releases?per_page=10`.
+- **Q4, angelia's own limiter:** netguard keeps counting 304s. Weighting them is a separate story
+  (sensitive path), opened only if the re-run needs more than about 4,000 repositories an hour on
+  one token.
 
-- **Q1, the slow lane: 6 hours?** Options: 3 h (tighter bound, about +0.07 charged per check),
-  6 h (recommended), 12 h (about 0.03 cheaper, 12-hour gap), none (rely on the daily rescan: 24-hour
-  gap). It could later become a per-watch option; that would be a config change and is not proposed.
-- **Q2, the pending window: 72 hours?** Options: 2 h (covers CI lag only), 72 h (recommended:
-  covers a draft reviewed over a weekend), 7 days.
-- **Q3, should option B win if the measurement allows it** (step 1)? Recommended yes: it is the
-  simplest change and opens no gap.
+### Still open
 
-- **Q4, angelia's own limiter.** Should the api.github.com budget in netguard stop counting
-  authenticated 304s (or count them at a lower weight), now that they are the bulk of the traffic?
-  GitHub's secondary limits still apply to every request, so this is a netguard decision of its
-  own (sensitive path, a separate story); this ADR does not change it. Recommended: measure the
-  sent rate in the re-run first, and open that story only if instances need more than about 4,000
-  repositories an hour on one token.
-
-Left to later: whether GraphQL (option F) is worth a separate budget once instances watch far more
-than 2,000 repositories per token.
+- The cause is not confirmed on third-party repositories (step 1).
+- GraphQL (option F) may be worth a separate budget later, once instances watch far more than 2,000
+  repositories per token.
+- The ≤ 0.10 target is checked against the measured 6-hour figure (Q1).
 
 ## Alternatives considered
 
@@ -175,7 +190,9 @@ see Context), charged requests and the `Source` contract.
   listing only on a 200.** Correct as today, except that with a push-access token 10 drafts above
   the newest release would hide it (drafts are listed first; rare). It helps only if the moving
   counters sit mostly on older releases; the newest releases are the most downloaded, so a popular
-  repository with assets probably still answers 200. Chosen only if step 1 measures ≥ 90%.
+  repository with assets probably still answers 200. It opens no new kind of gap (it narrows page 1
+  from 100 to 10 releases; the daily rescan still bounds the rest). Chosen only if step 1 measures
+  ≥ 90%.
 - **C. `releases/latest` as the probe.** Its ETag covers one release, but the one with the most
   downloads, and it never returns a prerelease or a draft: a new prerelease would not change it.
   Rejected on correctness.
@@ -205,7 +222,8 @@ see Context), charged requests and the `Source` contract.
 
 - `ANGELIA_BENCH_GITHUB_TOKEN` (public read-only, as before), the committed
   `bench/github/repos.txt`, and a fresh rate-limit window (the harness waits for one).
-- Step 1's probe first (about 800 requests, under an hour), then the implementation merged, then
+- Step 1's probe first (about 900 requests: rounds 1 and 2 within an hour, round 3 six hours after
+  round 1), then the implementation merged, then
   `caffeinate -i make bench-github` for 24 hours (a 6.5-hour run already showed the steady state; a
   run of at least 7 hours sees each repository's slow lane at least once after the first cycle).
 - The report's new figures: charged and sent requests per check after the first cycle, the ETag
