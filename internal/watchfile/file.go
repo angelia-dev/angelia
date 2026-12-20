@@ -52,6 +52,9 @@ type Sink struct {
 	// Config is the canonical JSON of the sink's validated configuration, with
 	// defaults applied. It holds secret references (secret_env), never values.
 	Config json.RawMessage
+	// Labels are the owner labels (docs/watch-file.md): who manages the
+	// sink, for apply --prune -l. Never nil once parsed.
+	Labels map[string]string
 	Line   int
 }
 
@@ -93,7 +96,10 @@ type Subscription struct {
 	// zero value narrows nothing.
 	Policy   subscription.Policy
 	Template string
-	Line     int
+	// Labels are the owner labels, as on Sink. They are not Filter.Labels,
+	// which select events by the labels of their watch.
+	Labels map[string]string
+	Line   int
 }
 
 // Filter selects events; every given key must match.

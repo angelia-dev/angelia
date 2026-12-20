@@ -64,16 +64,27 @@ func watchETag(w store.Watch, t store.Target) string {
 	return etagOf("watch", w.ID, w.Name, ownerOf(w), t.Kind, t.Coordinates, int64(w.Interval), labels, canonicalJSON(w.Policy))
 }
 
-// sinkETag is the tag of a sink: name, id, owner, kind and the stored
-// configuration (before any redaction).
+// sinkETag is the tag of a sink: name, id, owner, kind, the stored
+// configuration (before any redaction) and the owner labels.
 func sinkETag(k store.Sink) string {
-	return etagOf("sink", k.ID, k.Name, ownerOf(k), k.Kind, canonicalJSON(k.ConfigEncrypted))
+	return etagOf("sink", withLabels(k.Labels, k.ID, k.Name, ownerOf(k), k.Kind, canonicalJSON(k.ConfigEncrypted))...)
 }
 
 // subscriptionETag is the tag of a subscription: name, id, owner, sink id,
-// filter, policy and template.
+// filter, policy, template and owner labels.
 func subscriptionETag(sub store.Subscription) string {
-	return etagOf("subscription", sub.ID, sub.Name, ownerOf(sub), sub.SinkID, canonicalJSON(sub.Filter), canonicalJSON(sub.Policy), sub.Template)
+	return etagOf("subscription", withLabels(sub.Labels,
+		sub.ID, sub.Name, ownerOf(sub), sub.SinkID, canonicalJSON(sub.Filter), canonicalJSON(sub.Policy), sub.Template)...)
+}
+
+// withLabels appends the owner labels of a sink or subscription to its tag
+// parts when it has any (spec 0.18.0), so the tags of the rows without
+// labels stay the ones computed before labels existed.
+func withLabels(labels map[string]string, parts ...any) []any {
+	if len(labels) > 0 {
+		parts = append(parts, labels)
+	}
+	return parts
 }
 
 // entityTags splits an If-Match value (already checked against the

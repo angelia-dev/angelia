@@ -130,13 +130,14 @@ type consumerFilterJSON struct {
 }
 
 type sinkJSON struct {
-	Name         string         `json:"name"`
-	ID           string         `json:"id"`
-	ManagedBy    string         `json:"managed_by"`
-	Kind         string         `json:"kind"`
-	Config       map[string]any `json:"config"`
-	URLRedacted  bool           `json:"url_redacted"`
-	MaskedFields []string       `json:"masked_fields"`
+	Name         string            `json:"name"`
+	ID           string            `json:"id"`
+	ManagedBy    string            `json:"managed_by"`
+	Kind         string            `json:"kind"`
+	Config       map[string]any    `json:"config"`
+	Labels       map[string]string `json:"labels"`
+	URLRedacted  bool              `json:"url_redacted"`
+	MaskedFields []string          `json:"masked_fields"`
 }
 
 type subscriptionJSON struct {
@@ -147,6 +148,7 @@ type subscriptionJSON struct {
 	Filter    subscriptionFilterJSON `json:"filter"`
 	Policy    subscriptionPolicyJSON `json:"policy"`
 	Template  string                 `json:"template"`
+	Labels    map[string]string      `json:"labels"`
 }
 
 type subscriptionFilterJSON struct {

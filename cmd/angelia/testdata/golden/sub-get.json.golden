@@ -15,6 +15,9 @@
     ]
   },
   "id": "01JBX1YB3C4D5E6F7G8H9J0K1M",
+  "labels": {
+    "team": "ci"
+  },
   "managed_by": "api",
   "name": "platform-ci",
   "policy": {

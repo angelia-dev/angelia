@@ -1444,6 +1444,11 @@ export interface components {
             /** @description A registered sink kind (`GET /v1/plugins?interface=sink`). */
             kind: components["schemas"]["Kind"];
             config: components["schemas"]["SinkConfig"];
+            /**
+             * @description Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /**
          * @description A sink as the server returns it, with every default filled in. Below the `admin` scope,
@@ -1459,6 +1464,11 @@ export interface components {
             /** @description A registered sink kind (`GET /v1/plugins?interface=sink`). */
             kind: components["schemas"]["Kind"];
             config: components["schemas"]["SinkConfig"];
+            /**
+             * @description Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
             /** @description Whether the URLs in `config` were cut to `scheme://host` because the token's scope is below `admin`. */
             url_redacted: boolean;
             /** @description The `config` keys replaced by `[REDACTED]` because the kind marks them secret, sorted. */
@@ -1560,6 +1570,11 @@ export interface components {
              * @default
              */
             template: string;
+            /**
+             * @description Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /** @description A subscription as the server returns it, with every default filled in. */
         Subscription: {
@@ -1576,6 +1591,11 @@ export interface components {
              * @default
              */
             template: string;
+            /**
+             * @description Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /** @description All given keys must match. An empty filter matches every `release.published` event. */
         SubscriptionFilter: {
@@ -1585,7 +1605,7 @@ export interface components {
              */
             source: components["schemas"]["Kind"][];
             /**
-             * @description The event's watch must carry all of these labels with equal values.
+             * @description The event's watch must carry all of these labels with equal values. Not the subscription's own `labels`, which only say who owns it.
              * @default {}
              */
             labels: components["schemas"]["Labels"];
@@ -2646,7 +2666,7 @@ export interface components {
          */
         SourceFilter: components["schemas"]["Kind"][];
         /**
-         * @description Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+         * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
          * @example [
          *       "team=platform"
          *     ]
@@ -2704,7 +2724,7 @@ export interface operations {
                  */
                 source?: components["parameters"]["SourceFilter"];
                 /**
-                 * @description Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
                  * @example [
                  *       "team=platform"
                  *     ]
@@ -3331,6 +3351,13 @@ export interface operations {
                  */
                 cursor?: components["parameters"]["Cursor"];
                 /**
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+                 * @example [
+                 *       "team=platform"
+                 *     ]
+                 */
+                label?: components["parameters"]["LabelFilter"];
+                /**
                  * @description Only sinks of these kinds.
                  * @example [
                  *       "webhook"
@@ -3684,6 +3711,13 @@ export interface operations {
                  * @example eyJuIjoicmVxdWVzdHMifQ
                  */
                 cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+                 * @example [
+                 *       "team=platform"
+                 *     ]
+                 */
+                label?: components["parameters"]["LabelFilter"];
                 /**
                  * @description Only subscriptions that deliver to this sink (by name).
                  * @example ci-webhook

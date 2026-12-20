@@ -142,13 +142,7 @@ func (s *Server) ListWatches(ctx context.Context, req ListWatchesRequestObject) 
 	if req.Params.Source != nil {
 		sources = *req.Params.Source
 	}
-	labels := map[string]string{}
-	if req.Params.Label != nil {
-		for _, l := range *req.Params.Label {
-			k, v, _ := strings.Cut(l, "=")
-			labels[k] = v
-		}
-	}
+	labels := labelFilter(req.Params.Label)
 	targets := map[string]store.Target{}
 	target := func(id string) (store.Target, error) {
 		if t, ok := targets[id]; ok {
@@ -164,10 +158,8 @@ func (s *Server) ListWatches(ctx context.Context, req ListWatchesRequestObject) 
 		},
 		func(w store.Watch) (string, string) { return w.Name, w.ID },
 		func(w store.Watch) (bool, error) {
-			for k, v := range labels {
-				if w.Labels[k] != v {
-					return false, nil
-				}
+			if !hasLabels(w.Labels, labels) {
+				return false, nil
 			}
 			if len(sources) == 0 {
 				return true, nil
@@ -424,6 +416,38 @@ func watchRow(id, targetID string, w watchfile.Watch) store.Watch {
 		ID: id, TargetID: targetID, Policy: w.PolicyJSON(), Labels: w.Labels, Interval: w.Interval,
 		Name: w.Name, ManagedBy: store.ManagedByAPI,
 	}
+}
+
+// labelFilter decodes the label query parameter of the list operations
+// (key=value, already checked against the specification's pattern).
+func labelFilter(param *[]string) map[string]string {
+	labels := map[string]string{}
+	if param != nil {
+		for _, l := range *param {
+			k, v, _ := strings.Cut(l, "=")
+			labels[k] = v
+		}
+	}
+	return labels
+}
+
+// hasLabels reports whether labels carry every pair of want.
+func hasLabels(labels, want map[string]string) bool {
+	for k, v := range want {
+		if got, ok := labels[k]; !ok || got != v {
+			return false
+		}
+	}
+	return true
+}
+
+// nonNilLabels returns labels, or {} for nil, so a response always carries
+// the object.
+func nonNilLabels(labels map[string]string) map[string]string {
+	if labels == nil {
+		return map[string]string{}
+	}
+	return labels
 }
 
 func sameLabels(a, b map[string]string) bool {

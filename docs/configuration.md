@@ -2,6 +2,8 @@
 
 Settings of one Angelia process. Watches, sinks and subscriptions are separate: they live in the [watch file](watch-file.md) (Phase 0 format: approved, but may still change before 1.0)
 (`angelia serve --watches`, later `angelia apply`). A watch's `policy` keys are described in [policy.md](policy.md).
+Watches, sinks and subscriptions all take optional owner `labels` there, which scope `angelia apply --prune -l`
+([watch-file.md](watch-file.md#24-sinks), [cli.md](cli.md#prune-scope)).
 Precedence, lowest to highest: built-in default, YAML file, `ANGELIA_*` environment variable.
 Check a configuration with `angelia config check [--config FILE]`.
 

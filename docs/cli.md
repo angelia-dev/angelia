@@ -33,7 +33,7 @@ matching `PUT` operation. It is idempotent: the change the server made
 ```
 angelia apply -f watches.yaml --dry-run                 # show the plan, write nothing
 angelia apply -f watches.yaml                           # create and update
-angelia apply -f config/ --prune -l team=platform       # also delete watches that left the files
+angelia apply -f config/ --prune -l team=platform       # also delete what left the files
 ```
 
 - **Format.** Apply reads the [watch file](watch-file.md) format of
@@ -50,7 +50,8 @@ angelia apply -f config/ --prune -l team=platform       # also delete watches th
   label types before it sends any request; the server then validates each
   object.
 - **Order.** One `PUT` per object: every sink, then every watch, then every
-  subscription, each in file order. `--prune` deletes watches afterwards. The
+  subscription, each in file order. `--prune` deletes afterwards, in reverse
+  order: subscriptions, then watches, then sinks. The
   sequence is not atomic: a failure stops the run, and the objects before it
   stay applied. A run that failed does not prune. Run apply again after a fix to
   continue. The error names the object and the server's reason.
@@ -71,49 +72,58 @@ angelia apply -f config/ --prune -l team=platform       # also delete watches th
     without server validation, because the sink does not exist yet. Its line
     says so.
   - Deletions are computed from the lists, without a request.
-- **Labels.** A watch's `labels` come from the file; `watch list --label k=v` finds them.
+- **Labels.** The `labels` of watches, sinks and subscriptions (owner labels) come from the file;
+  `watch list --label k=v` finds watches, and `GET /v1/sinks?label=k=v` and
+  `GET /v1/subscriptions?label=k=v` find the others.
 
 ### Prune scope
 
 `--prune` needs a label scope, `-l key=value` (repeatable; every pair must
-match). **It deletes watches only:** a watch is deleted when it is managed by
-the API (`managed_by: api`), carries every pair of the scope in its `labels`,
-and is not in the files. Objects loaded by `angelia serve --watches`
-(`managed_by: file`) are never touched.
+match). A sink, watch or subscription is deleted when it is managed by the API
+(`managed_by: api`), carries every pair of the scope in its owner `labels`, and
+is not in the files. Objects loaded by `angelia serve --watches`
+(`managed_by: file`) are never touched. Sinks and subscriptions carry owner
+`labels` since spec 0.18.0 ([watch-file.md](watch-file.md#24-sinks)); one
+without them is never in a scope.
 
-Apply never deletes sinks or subscriptions. In API v1 they carry no owner labels.
 A subscription's `filter.labels` say which events it wants, not who owns it, so
-another team's subscription can match your scope. Apply reports the likely
-leftovers as `kept`, each with the command that deletes it:
+they never put a subscription in the scope: another team's subscription can
+listen to your watches. Apply reports the likely leftovers as `kept`, each
+with the command that deletes it:
 
-- each API subscription not in the files whose `filter.labels` carry the scope;
-- each API sink not in the files that no subscription uses after the run, but
-  that an API subscription in the scope used before it (typically a sink the
-  files' subscriptions moved away from). Idle sinks of other teams are not
-  listed.
+- each API subscription not in the files, without owner labels, whose
+  `filter.labels` carry the scope (add the scope's labels to it, or delete it);
+- each API sink in the scope and not in the files that a subscription still
+  uses after the run (deleting it would fail with `sink-in-use`); the line
+  names the subscriptions;
+- each API sink out of the scope, not in the files, that no subscription uses
+  after the run, but that an API subscription in the scope used before it.
+  Idle sinks of other teams are not listed.
 
 Delete them with `angelia sub delete NAME` and `angelia sink delete NAME` if
-they are yours. Owner `labels` on sinks and subscriptions are a planned
-(additive) change of the API specification; with them, prune can cover all
-three kinds.
+they are yours.
 
 Safety rules:
 
-- A real `--prune` run is refused when the files hold no watch in the scope.
-  Without this rule, an empty file or a wrong `-f` or `-l` would delete every
-  watch in the scope. `--prune-allow-empty` overrides the check. A dry run only
-  warns.
-- Apply warns on stderr about a watch in the files that lacks the scope's
+- A real `--prune` run is refused, before any `PUT`, when it would delete
+  objects of a kind (sinks, watches or subscriptions) and the files hold no
+  object of that kind in the scope. Without this rule, an empty file, a wrong
+  `-f` or `-l`, or a file that labels only its sinks would delete every
+  object of that kind in the scope. `--prune-allow-empty` overrides the
+  check. A dry run only warns.
+- Apply warns on stderr about an object in the files that lacks the scope's
   labels: it is applied, but a prune with that scope would never delete it.
-- Apply reads the lists once, before the `PUT`s. Right before deleting a watch,
-  it reads the watch again and keeps it (`kept`) if it is no longer managed by
+  Sinks and subscriptions without any labels get one line per kind, which
+  asks to add the scope's `labels:` to let `--prune` manage them.
+- Apply reads the lists once, before the `PUT`s. Right before deleting an
+  object, it reads it again and keeps it (`kept`) if it is no longer managed by
   the API or left the scope. A short window between that read and the
-  `DELETE` remains, because API v0 has no `If-Match`. Do not run two applies
-  with overlapping scopes at the same time.
-- A watch someone else deleted first is reported as `gone`, counted apart from
-  `deleted`. On any other failure the prune stops: the failed watch is
+  `DELETE` remains. Do not run two applies with overlapping scopes at the same
+  time.
+- An object someone else deleted first is reported as `gone`, counted apart
+  from `deleted`. On any other failure the prune stops: the failed object is
   `failed`, the rest are `skipped`, the `kept` lines are still printed, and
-  the error lists every watch that was not deleted.
+  the error lists every object that was not deleted.
 
 Sinks need a token with the `admin` scope, and a sink's `secret_env` must be
 listed in the instance's `api.allowed_env`. Watches and subscriptions need
@@ -226,10 +236,9 @@ angelia import FILE... --project NAME [--dev FILE]... [-l key=value]...
   scope and wins over `npm=...`; a scope needs its `@`. The watch name keeps the kind (`api-npm-...`).
   The import never reads `--index-url` lines, `.npmrc` or `.pypirc`; the server validates the name at
   `apply`.
-- **`--subscribe SINK`** adds one subscription `<project>-deps` on an existing sink, with `filter.labels`
-  equal to the owner labels. `apply --prune` does not delete subscriptions (they carry no owner labels
-  in API v1, angelia-dev/spec#8): one that leaves the file is reported `kept` and stays. Remove it with
-  `angelia sub delete`.
+- **`--subscribe SINK`** adds one subscription `<project>-deps` on an existing sink, with its owner
+  `labels` and its `filter.labels` both equal to the owner labels, so `apply --prune` with the same
+  scope deletes it once it leaves the file. The sink is not in the output and is never pruned by it.
 
 What `requirements.txt` supports (a documented subset of pip's grammar, no network, no `pip`):
 

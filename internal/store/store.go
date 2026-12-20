@@ -312,11 +312,11 @@ type ConfigTx interface {
 	// changes. ErrNotFound for an unknown target.
 	RecomputeTargetInterval(ctx context.Context, targetID string, now time.Time) (time.Duration, bool, error)
 	CreateSink(ctx context.Context, s Sink) error
-	// UpdateSink stores Kind and ConfigEncrypted (the sink config JSON).
+	// UpdateSink stores Kind, ConfigEncrypted (the sink config JSON) and Labels.
 	UpdateSink(ctx context.Context, s Sink) error
 	DeleteSink(ctx context.Context, id string) error
 	CreateSubscription(ctx context.Context, s Subscription) error
-	// UpdateSubscription stores Filter, Policy, SinkID and Template. An empty
+	// UpdateSubscription stores Filter, Policy, SinkID, Template and Labels. An empty
 	// Policy resets the stored policy to "{}".
 	UpdateSubscription(ctx context.Context, s Subscription) error
 	DeleteSubscription(ctx context.Context, id string) error
@@ -480,6 +480,9 @@ type Sink struct {
 	ConfigEncrypted []byte
 	Name            string // see Watch.Name
 	ManagedBy       string
+	// Labels are the owner labels (spec docs/api.md item 63): who manages
+	// the sink, for apply --prune -l. They select no events.
+	Labels map[string]string
 }
 
 // Subscription routes matching events to a sink.
@@ -493,6 +496,9 @@ type Subscription struct {
 	Policy    json.RawMessage
 	Name      string // see Watch.Name
 	ManagedBy string
+	// Labels are the owner labels (see Sink.Labels). They are not
+	// Filter's labels, which select events by the labels of their watch.
+	Labels map[string]string
 }
 
 // Delivery is the per-subscription delivery state of one event.

@@ -8,9 +8,9 @@
 #
 #   angelia apply -f examples/apply.yaml --prune -l team=platform
 #
-# --prune deletes only watches created through the API whose labels match the scope. Sinks and
-# subscriptions carry no owner labels in API v1: apply lists likely leftovers as "kept" and never
-# deletes them. The sink's secret_env must be listed in the instance's api.allowed_env.
+# --prune deletes only the sinks, watches and subscriptions created through the API whose owner
+# labels (`labels`) match the scope. A subscription's filter.labels select events and never put it
+# in the scope. The sink's secret_env must be listed in the instance's api.allowed_env.
 version: 1
 
 sinks:
@@ -19,6 +19,8 @@ sinks:
     config:
       url: https://ci.example.org/hooks/angelia
       secret_env: CI_WEBHOOK_SECRET
+    labels:
+      team: platform
 
 watches:
   - name: pypi-requests
@@ -45,6 +47,8 @@ watches:
 subscriptions:
   - name: platform-to-ci
     sink: platform-ci
+    labels:
+      team: platform
     filter:
       labels:
         team: platform
