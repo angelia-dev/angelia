@@ -22,12 +22,34 @@ These work without a token: `/healthz`, `/readyz` and `/metrics` on the listen a
 `angelia token create --local`, `angelia version`, and push delivery configured from the watch file. To change what
 is watched, edit the watch file and restart the process, or use the API with a token.
 
-**Coming in 0.2.0 (on `main`, not in v0.1.2; the version is planned, not confirmed):**
+**New in 0.3.0** (since v0.2.0):
 
-- the pull API (consumers), which needs a token;
-- `angelia mcp`, the MCP server (a client of the API, so it needs a token too);
-- API tokens and the `angelia token` commands;
-- the Postgres store (`postgres://` DSN) and the `full/` compose stack.
+- the [admin UI](admin-ui.md), embedded in the binary, with GitHub or generic OIDC sign-in, roles, and a configure
+  mode that can take over watch-file objects;
+- sources: [OCI image tags](watch-file.md#oci-images-choosing-the-version-tags) (Docker Hub, GHCR, any registry, with
+  credentials for private ones), the Go module proxy, Maven, and the [http-json and http-regex](generic-sources.md)
+  sources;
+- sinks: [GitLab pipeline triggers](gitlab-pipeline-trigger.md), [MQTT](mqtt.md) and [exec](exec.md);
+- release notes and the repository link in events, from GitHub and GitLab releases and for pypi and npm;
+- [`angelia import`](cli.md#import), which builds a watch file from `requirements.txt` or `package.json`;
+- [`angelia backup` and `angelia restore`](operations/backup.md) for SQLite;
+- the hourly [history retention job](configuration.md#retention) (`history.retention`, 90 days by default);
+- `GET /v1/version` and the version in the admin UI's footer.
+
+**In 0.2.0:** the pull API (consumers), the MCP server (`angelia mcp` and `/mcp`), API tokens and the `angelia token`
+commands, and the Postgres store (`postgres://` DSN) with the `full/` compose stack.
+
+### Upgrading from 0.2.0
+
+1. **Take a backup first.** On SQLite, `angelia backup` (new in 0.3.0, see [operations/backup.md](operations/backup.md));
+   on Postgres, `pg_dump`.
+2. **Migrations run by themselves.** `angelia serve` applies migrations 00022 to 00024 at start, under a lock. They
+   are additive: two tables for the admin UI sessions, one for adopted watch-file objects, and one index on events. No
+   row is rewritten.
+3. **History retention is on by default.** `history.retention` is new, and without it every process with the
+   `scheduler` role prunes events (and their delivered and dead deliveries) older than **90 days** (`2160h`) every hour. The first run, about a
+   minute after the start, may delete a lot on an old instance. To keep every event, set `history.retention: off`
+   before you upgrade. See [Retention](configuration.md#retention).
 
 ## 1. Install the binary
 
@@ -36,7 +58,7 @@ Each [GitHub release](https://github.com/angelia-dev/angelia/releases) has one a
 `checksums.txt`, its cosign bundle `checksums.txt.sigstore.json`, and SBOMs. The binary is static: nothing else to install.
 
 ```sh
-TAG=v0.1.2
+TAG=v0.3.0
 VERSION=${TAG#v}
 BASE=https://github.com/angelia-dev/angelia/releases/download/$TAG
 curl -fsSLO "$BASE/angelia_${VERSION}_linux_amd64.tar.gz"
@@ -179,7 +201,7 @@ volume (`sqlite/`), and a stack with Postgres (`full/`).
 cd deploy/compose/sqlite
 # The first admin token (section 4), made once with the image itself. The container user is uid 65532,
 # not you, so it must be able to read the file: a mode of 0644 is accepted with a warning in the log.
-docker run --rm ghcr.io/angelia-dev/angelia:0.2.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d
 docker compose ps                 # "healthy" after the first probe
 ```
@@ -193,10 +215,8 @@ export it before `docker compose up`.
 
 Notes:
 
-- The GitHub Container Registry package is still private. Pulling it works without a login **once the package is
-  public**; until then, `docker login ghcr.io` with a token that can read the package, or use the binary above.
-- The compose files pin `0.2.0`, the first image with Postgres support. v0.2.0 is planned, not released yet. For the
-  SQLite example alone, you may set the tag to `0.1.2`, which exists.
+- The image is public: pulling it needs no login.
+- The compose files pin `0.3.0`. Postgres needs `0.2.0` or newer, the admin UI `0.3.0`.
 - To verify the image, see [operations/release.md](operations/release.md#verify-a-release); for production, deploy by
   digest after verifying it.
 - The port is published on `127.0.0.1` only. Put a reverse proxy in front before you expose it.
