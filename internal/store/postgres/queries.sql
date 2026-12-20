@@ -73,10 +73,10 @@ UPDATE version SET yanked = $1, removed_at = $2 WHERE target_id = $3 AND raw = $
 SELECT * FROM version WHERE target_id = $1 ORDER BY first_seen_at, raw;
 
 -- name: CreateSink :exec
-INSERT INTO sink (id, kind, config_json, name, managed_by) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO sink (id, kind, config_json, name, managed_by, labels_json) VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: UpdateSink :execrows
-UPDATE sink SET kind = $1, config_json = $2 WHERE id = $3;
+UPDATE sink SET kind = $1, config_json = $2, labels_json = $3 WHERE id = $4;
 
 -- name: ListSinksManagedBy :many
 SELECT * FROM sink WHERE managed_by = $1 ORDER BY name NULLS FIRST;
@@ -85,10 +85,10 @@ SELECT * FROM sink WHERE managed_by = $1 ORDER BY name NULLS FIRST;
 DELETE FROM sink WHERE id = $1;
 
 -- name: CreateSubscription :exec
-INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json) VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: UpdateSubscription :execrows
-UPDATE subscription SET filter_json = $1, sink_id = $2, template = $3, policy_json = $4 WHERE id = $5;
+UPDATE subscription SET filter_json = $1, sink_id = $2, template = $3, policy_json = $4, labels_json = $5 WHERE id = $6;
 
 -- name: ListSubscriptionsManagedBy :many
 SELECT * FROM subscription WHERE managed_by = $1 ORDER BY name NULLS FIRST;

@@ -1167,6 +1167,11 @@ type Sink struct {
 	// Kind A registered sink kind (`GET /v1/plugins?interface=sink`).
 	Kind Kind `json:"kind"`
 
+	// Labels Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+	//
+	// Examples: {"team":"platform"}
+	Labels Labels `json:"labels"`
+
 	// ManagedBy Who owns the resource. `api`: created through this API (or `angelia apply`). `file`:
 	// created from a watch file loaded with `angelia serve --watches`; the API reads it but
 	// refuses to change or delete it (`409 managed-by-file`) until an admin adopts it with
@@ -1227,6 +1232,11 @@ type SinkWrite struct {
 	// Kind A registered sink kind (`GET /v1/plugins?interface=sink`).
 	Kind Kind `json:"kind"`
 
+	// Labels Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+	//
+	// Examples: {"team":"platform"}
+	Labels *Labels `json:"labels,omitempty"`
+
 	// Name Optional; when given it must equal the name in the path.
 	Name *Name `json:"name,omitempty"`
 }
@@ -1238,6 +1248,11 @@ type Subscription struct {
 
 	// Id Generated when the subscription is created; kept across updates. Part of the idempotency key of its deliveries.
 	Id Ulid `json:"id"`
+
+	// Labels Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+	//
+	// Examples: {"team":"platform"}
+	Labels Labels `json:"labels"`
 
 	// ManagedBy Who owns the resource. `api`: created through this API (or `angelia apply`). `file`:
 	// created from a watch file loaded with `angelia serve --watches`; the API reads it but
@@ -1263,7 +1278,7 @@ type SubscriptionFilter struct {
 	// Bump Bumps. Empty means any. Narrows the watch's `policy.bump`.
 	Bump *[]Bump `json:"bump,omitempty"`
 
-	// Labels The event's watch must carry all of these labels with equal values.
+	// Labels The event's watch must carry all of these labels with equal values. Not the subscription's own `labels`, which only say who owns it.
 	//
 	// Examples: {"team":"platform"}
 	Labels *Labels `json:"labels,omitempty"`
@@ -1299,6 +1314,11 @@ type SubscriptionPolicy struct {
 type SubscriptionWrite struct {
 	// Filter All given keys must match. An empty filter matches every `release.published` event.
 	Filter *SubscriptionFilter `json:"filter,omitempty"`
+
+	// Labels Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+	//
+	// Examples: {"team":"platform"}
+	Labels *Labels `json:"labels,omitempty"`
 
 	// Name Optional; when given it must equal the name in the path.
 	Name *Name `json:"name,omitempty"`
@@ -1928,6 +1948,9 @@ type ListSinksParams struct {
 	// Cursor The opaque `next_cursor` of the previous page. Absent for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
+
 	// Kind Only sinks of these kinds.
 	Kind *[]Kind `form:"kind,omitempty" json:"kind,omitempty"`
 }
@@ -1967,6 +1990,9 @@ type ListSubscriptionsParams struct {
 
 	// Cursor The opaque `next_cursor` of the previous page. Absent for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
 
 	// Sink Only subscriptions that deliver to this sink (by name).
 	Sink *Name `form:"sink,omitempty" json:"sink,omitempty"`
@@ -2023,7 +2049,7 @@ type ListWatchesParams struct {
 	// Source Only watches (or events of watches) with these sources. On watches it matches the watch's `source` (a kind or a configured instance name); on events it matches `data.source`, which is always the base kind.
 	Source *SourceFilter `form:"source,omitempty" json:"source,omitempty"`
 
-	// Label Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
 	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
 }
 
@@ -6230,6 +6256,18 @@ func NewListSinksRequest(server string, params *ListSinksParams) (*http.Request,
 
 		}
 
+		if params.Label != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "label", *params.Label, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Kind != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
@@ -6509,6 +6547,18 @@ func NewListSubscriptionsRequest(server string, params *ListSubscriptionsParams)
 		if params.Cursor != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Label != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "label", *params.Label, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

@@ -18,9 +18,11 @@ export interface SinkFormState {
   extra: Record<string, unknown>
   /** The whole config as JSON, for a kind that publishes no schema. */
   raw: string
+  /** Owner labels (who manages the sink, for `apply --prune -l`): not edited here, carried over on edit. */
+  ownerLabels: Record<string, string>
 }
 
-export const emptySinkForm = (): SinkFormState => ({ name: '', kind: '', values: {}, objects: {}, extra: {}, raw: '{}' })
+export const emptySinkForm = (): SinkFormState => ({ name: '', kind: '', values: {}, objects: {}, extra: {}, raw: '{}', ownerLabels: {} })
 
 const isStringMap = (v: unknown): v is Record<string, string> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string')
@@ -30,6 +32,7 @@ export function sinkToForm(s: Sink, fields: SchemaField[]): SinkFormState {
   const f = emptySinkForm()
   f.name = s.name
   f.kind = s.kind
+  f.ownerLabels = { ...s.labels }
   const masked = new Set(s.masked_fields)
   const known = new Map(fields.map((x) => [x.key, x]))
   const rawConfig: Record<string, unknown> = {}
@@ -77,6 +80,7 @@ export function formToConfig(f: SinkFormState, fields: SchemaField[]): Record<st
 export const formToSinkWrite = (f: SinkFormState, fields: SchemaField[]): SinkWrite => ({
   kind: f.kind,
   config: formToConfig(f, fields),
+  labels: f.ownerLabels,
 })
 
 /** Checks that mirror the kind's `config_schema`; keys are JSON pointers as in the API's errors. */

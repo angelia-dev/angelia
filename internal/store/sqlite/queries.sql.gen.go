@@ -428,7 +428,7 @@ func (q *Queries) CreateSecret(ctx context.Context, arg CreateSecretParams) erro
 }
 
 const createSink = `-- name: CreateSink :exec
-INSERT INTO sink (id, kind, config_json, name, managed_by) VALUES (?, ?, ?, ?, ?)
+INSERT INTO sink (id, kind, config_json, name, managed_by, labels_json) VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type CreateSinkParams struct {
@@ -437,6 +437,7 @@ type CreateSinkParams struct {
 	ConfigJson []byte
 	Name       sql.NullString
 	ManagedBy  string
+	LabelsJson string
 }
 
 func (q *Queries) CreateSink(ctx context.Context, arg CreateSinkParams) error {
@@ -446,12 +447,13 @@ func (q *Queries) CreateSink(ctx context.Context, arg CreateSinkParams) error {
 		arg.ConfigJson,
 		arg.Name,
 		arg.ManagedBy,
+		arg.LabelsJson,
 	)
 	return err
 }
 
 const createSubscription = `-- name: CreateSubscription :exec
-INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json) VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateSubscriptionParams struct {
@@ -462,6 +464,7 @@ type CreateSubscriptionParams struct {
 	Name       sql.NullString
 	ManagedBy  string
 	PolicyJson string
+	LabelsJson string
 }
 
 func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscriptionParams) error {
@@ -473,6 +476,7 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 		arg.Name,
 		arg.ManagedBy,
 		arg.PolicyJson,
+		arg.LabelsJson,
 	)
 	return err
 }
@@ -999,7 +1003,7 @@ func (q *Queries) GetSecretByName(ctx context.Context, name string) (Secret, err
 }
 
 const getSink = `-- name: GetSink :one
-SELECT id, kind, config_json, name, managed_by FROM sink WHERE id = ?
+SELECT id, kind, config_json, name, managed_by, labels_json FROM sink WHERE id = ?
 `
 
 func (q *Queries) GetSink(ctx context.Context, id string) (Sink, error) {
@@ -1011,12 +1015,13 @@ func (q *Queries) GetSink(ctx context.Context, id string) (Sink, error) {
 		&i.ConfigJson,
 		&i.Name,
 		&i.ManagedBy,
+		&i.LabelsJson,
 	)
 	return i, err
 }
 
 const getSinkByName = `-- name: GetSinkByName :one
-SELECT id, kind, config_json, name, managed_by FROM sink WHERE name = ?
+SELECT id, kind, config_json, name, managed_by, labels_json FROM sink WHERE name = ?
 `
 
 func (q *Queries) GetSinkByName(ctx context.Context, name sql.NullString) (Sink, error) {
@@ -1028,12 +1033,13 @@ func (q *Queries) GetSinkByName(ctx context.Context, name sql.NullString) (Sink,
 		&i.ConfigJson,
 		&i.Name,
 		&i.ManagedBy,
+		&i.LabelsJson,
 	)
 	return i, err
 }
 
 const getSubscription = `-- name: GetSubscription :one
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription WHERE id = ?
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription WHERE id = ?
 `
 
 func (q *Queries) GetSubscription(ctx context.Context, id string) (Subscription, error) {
@@ -1047,12 +1053,13 @@ func (q *Queries) GetSubscription(ctx context.Context, id string) (Subscription,
 		&i.Name,
 		&i.ManagedBy,
 		&i.PolicyJson,
+		&i.LabelsJson,
 	)
 	return i, err
 }
 
 const getSubscriptionByName = `-- name: GetSubscriptionByName :one
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription WHERE name = ?
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription WHERE name = ?
 `
 
 func (q *Queries) GetSubscriptionByName(ctx context.Context, name sql.NullString) (Subscription, error) {
@@ -1066,6 +1073,7 @@ func (q *Queries) GetSubscriptionByName(ctx context.Context, name sql.NullString
 		&i.Name,
 		&i.ManagedBy,
 		&i.PolicyJson,
+		&i.LabelsJson,
 	)
 	return i, err
 }
@@ -1890,7 +1898,7 @@ func (q *Queries) ListLeasableDueTargets(ctx context.Context, arg ListLeasableDu
 }
 
 const listNamedSinksPage = `-- name: ListNamedSinksPage :many
-SELECT id, kind, config_json, name, managed_by FROM sink
+SELECT id, kind, config_json, name, managed_by, labels_json FROM sink
 WHERE name IS NOT NULL
   AND (name > ?1 OR (name = ?1 AND id > ?2))
 ORDER BY name, id
@@ -1918,6 +1926,7 @@ func (q *Queries) ListNamedSinksPage(ctx context.Context, arg ListNamedSinksPage
 			&i.ConfigJson,
 			&i.Name,
 			&i.ManagedBy,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -1933,7 +1942,7 @@ func (q *Queries) ListNamedSinksPage(ctx context.Context, arg ListNamedSinksPage
 }
 
 const listNamedSubscriptionsPage = `-- name: ListNamedSubscriptionsPage :many
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription
 WHERE name IS NOT NULL
   AND (name > ?1 OR (name = ?1 AND id > ?2))
 ORDER BY name, id
@@ -1963,6 +1972,7 @@ func (q *Queries) ListNamedSubscriptionsPage(ctx context.Context, arg ListNamedS
 			&i.Name,
 			&i.ManagedBy,
 			&i.PolicyJson,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2178,7 +2188,7 @@ func (q *Queries) ListSecrets(ctx context.Context) ([]Secret, error) {
 }
 
 const listSinksManagedBy = `-- name: ListSinksManagedBy :many
-SELECT id, kind, config_json, name, managed_by FROM sink WHERE managed_by = ? ORDER BY name
+SELECT id, kind, config_json, name, managed_by, labels_json FROM sink WHERE managed_by = ? ORDER BY name
 `
 
 func (q *Queries) ListSinksManagedBy(ctx context.Context, managedBy string) ([]Sink, error) {
@@ -2196,6 +2206,7 @@ func (q *Queries) ListSinksManagedBy(ctx context.Context, managedBy string) ([]S
 			&i.ConfigJson,
 			&i.Name,
 			&i.ManagedBy,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2211,7 +2222,7 @@ func (q *Queries) ListSinksManagedBy(ctx context.Context, managedBy string) ([]S
 }
 
 const listSubscriptions = `-- name: ListSubscriptions :many
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription ORDER BY id
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription ORDER BY id
 `
 
 func (q *Queries) ListSubscriptions(ctx context.Context) ([]Subscription, error) {
@@ -2231,6 +2242,7 @@ func (q *Queries) ListSubscriptions(ctx context.Context) ([]Subscription, error)
 			&i.Name,
 			&i.ManagedBy,
 			&i.PolicyJson,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2246,7 +2258,7 @@ func (q *Queries) ListSubscriptions(ctx context.Context) ([]Subscription, error)
 }
 
 const listSubscriptionsBySink = `-- name: ListSubscriptionsBySink :many
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription WHERE sink_id = ? ORDER BY name, id
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription WHERE sink_id = ? ORDER BY name, id
 `
 
 func (q *Queries) ListSubscriptionsBySink(ctx context.Context, sinkID string) ([]Subscription, error) {
@@ -2266,6 +2278,7 @@ func (q *Queries) ListSubscriptionsBySink(ctx context.Context, sinkID string) ([
 			&i.Name,
 			&i.ManagedBy,
 			&i.PolicyJson,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2281,7 +2294,7 @@ func (q *Queries) ListSubscriptionsBySink(ctx context.Context, sinkID string) ([
 }
 
 const listSubscriptionsManagedBy = `-- name: ListSubscriptionsManagedBy :many
-SELECT id, filter_json, sink_id, template, name, managed_by, policy_json FROM subscription WHERE managed_by = ? ORDER BY name
+SELECT id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json FROM subscription WHERE managed_by = ? ORDER BY name
 `
 
 func (q *Queries) ListSubscriptionsManagedBy(ctx context.Context, managedBy string) ([]Subscription, error) {
@@ -2301,6 +2314,7 @@ func (q *Queries) ListSubscriptionsManagedBy(ctx context.Context, managedBy stri
 			&i.Name,
 			&i.ManagedBy,
 			&i.PolicyJson,
+			&i.LabelsJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2936,17 +2950,23 @@ func (q *Queries) UpdateSecret(ctx context.Context, arg UpdateSecretParams) (int
 }
 
 const updateSink = `-- name: UpdateSink :execrows
-UPDATE sink SET kind = ?, config_json = ? WHERE id = ?
+UPDATE sink SET kind = ?, config_json = ?, labels_json = ? WHERE id = ?
 `
 
 type UpdateSinkParams struct {
 	Kind       string
 	ConfigJson []byte
+	LabelsJson string
 	ID         string
 }
 
 func (q *Queries) UpdateSink(ctx context.Context, arg UpdateSinkParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updateSink, arg.Kind, arg.ConfigJson, arg.ID)
+	result, err := q.db.ExecContext(ctx, updateSink,
+		arg.Kind,
+		arg.ConfigJson,
+		arg.LabelsJson,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -2954,7 +2974,7 @@ func (q *Queries) UpdateSink(ctx context.Context, arg UpdateSinkParams) (int64, 
 }
 
 const updateSubscription = `-- name: UpdateSubscription :execrows
-UPDATE subscription SET filter_json = ?, sink_id = ?, template = ?, policy_json = ? WHERE id = ?
+UPDATE subscription SET filter_json = ?, sink_id = ?, template = ?, policy_json = ?, labels_json = ? WHERE id = ?
 `
 
 type UpdateSubscriptionParams struct {
@@ -2962,6 +2982,7 @@ type UpdateSubscriptionParams struct {
 	SinkID     string
 	Template   string
 	PolicyJson string
+	LabelsJson string
 	ID         string
 }
 
@@ -2971,6 +2992,7 @@ func (q *Queries) UpdateSubscription(ctx context.Context, arg UpdateSubscription
 		arg.SinkID,
 		arg.Template,
 		arg.PolicyJson,
+		arg.LabelsJson,
 		arg.ID,
 	)
 	if err != nil {

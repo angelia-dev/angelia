@@ -252,13 +252,21 @@ func sinkBytes(b []byte) []byte {
 }
 
 func (o txOps) CreateSink(ctx context.Context, k store.Sink) error {
+	labels, err := labelsJSON("sink", k.ID, k.Labels)
+	if err != nil {
+		return err
+	}
 	return wrap(o.q.CreateSink(ctx, CreateSinkParams{
-		ID: k.ID, Kind: k.Kind, ConfigJson: sinkBytes(k.ConfigEncrypted), Name: nullName(k.Name), ManagedBy: owner(k.ManagedBy),
+		ID: k.ID, Kind: k.Kind, ConfigJson: sinkBytes(k.ConfigEncrypted), Name: nullName(k.Name), ManagedBy: owner(k.ManagedBy), LabelsJson: labels,
 	}), "create sink", k.ID)
 }
 
 func (o txOps) UpdateSink(ctx context.Context, k store.Sink) error {
-	n, err := o.q.UpdateSink(ctx, UpdateSinkParams{Kind: k.Kind, ConfigJson: sinkBytes(k.ConfigEncrypted), ID: k.ID})
+	labels, err := labelsJSON("sink", k.ID, k.Labels)
+	if err != nil {
+		return err
+	}
+	n, err := o.q.UpdateSink(ctx, UpdateSinkParams{Kind: k.Kind, ConfigJson: sinkBytes(k.ConfigEncrypted), LabelsJson: labels, ID: k.ID})
 	return deleted(n, err, "update sink", k.ID)
 }
 
@@ -272,11 +280,7 @@ func (o txOps) ListManagedSinks(ctx context.Context, managedBy string) ([]store.
 	if err != nil {
 		return nil, wrap(err, "list sinks managed by", managedBy)
 	}
-	out := make([]store.Sink, len(rows))
-	for i, r := range rows {
-		out[i] = store.Sink{ID: r.ID, Kind: r.Kind, ConfigEncrypted: r.ConfigJson, Name: r.Name.String, ManagedBy: r.ManagedBy}
-	}
-	return out, nil
+	return sinksFromRows(rows)
 }
 
 func (o txOps) CreateSubscription(ctx context.Context, sub store.Subscription) error {
@@ -288,9 +292,13 @@ func (o txOps) CreateSubscription(ctx context.Context, sub store.Subscription) e
 	if err != nil {
 		return fmt.Errorf("store: subscription %s policy: %w", sub.ID, err)
 	}
+	labels, err := labelsJSON("subscription", sub.ID, sub.Labels)
+	if err != nil {
+		return err
+	}
 	return wrap(o.q.CreateSubscription(ctx, CreateSubscriptionParams{
 		ID: sub.ID, FilterJson: filter, SinkID: sub.SinkID, Template: sub.Template, Name: nullName(sub.Name), ManagedBy: owner(sub.ManagedBy),
-		PolicyJson: policy,
+		PolicyJson: policy, LabelsJson: labels,
 	}), "create subscription", sub.ID)
 }
 
@@ -303,8 +311,12 @@ func (o txOps) UpdateSubscription(ctx context.Context, sub store.Subscription) e
 	if err != nil {
 		return fmt.Errorf("store: subscription %s policy: %w", sub.ID, err)
 	}
+	labels, err := labelsJSON("subscription", sub.ID, sub.Labels)
+	if err != nil {
+		return err
+	}
 	n, err := o.q.UpdateSubscription(ctx, UpdateSubscriptionParams{
-		FilterJson: filter, SinkID: sub.SinkID, Template: sub.Template, PolicyJson: policy, ID: sub.ID,
+		FilterJson: filter, SinkID: sub.SinkID, Template: sub.Template, PolicyJson: policy, LabelsJson: labels, ID: sub.ID,
 	})
 	return deleted(n, err, "update subscription", sub.ID)
 }
@@ -319,7 +331,7 @@ func (o txOps) ListManagedSubscriptions(ctx context.Context, managedBy string) (
 	if err != nil {
 		return nil, wrap(err, "list subscriptions managed by", managedBy)
 	}
-	return subscriptionsFromRows(rows), nil
+	return subscriptionsFromRows(rows)
 }
 
 func (o txOps) ListSubscriptions(ctx context.Context) ([]store.Subscription, error) {
@@ -327,7 +339,7 @@ func (o txOps) ListSubscriptions(ctx context.Context) ([]store.Subscription, err
 	if err != nil {
 		return nil, wrap(err, "list subscriptions", "")
 	}
-	return subscriptionsFromRows(rows), nil
+	return subscriptionsFromRows(rows)
 }
 
 func (o txOps) SubscriptionGeneration(ctx context.Context) (int64, error) {
@@ -338,15 +350,45 @@ func (o txOps) SubscriptionGeneration(ctx context.Context) (int64, error) {
 	return g, nil
 }
 
-func subscriptionsFromRows(rows []Subscription) []store.Subscription {
+func subscriptionFromRow(r Subscription) (store.Subscription, error) {
+	labels, err := labelsFromJSON("subscription", r.ID, r.LabelsJson)
+	if err != nil {
+		return store.Subscription{}, err
+	}
+	return store.Subscription{
+		ID: r.ID, Filter: json.RawMessage(r.FilterJson), SinkID: r.SinkID, Template: r.Template,
+		Policy: json.RawMessage(r.PolicyJson), Name: r.Name.String, ManagedBy: r.ManagedBy, Labels: labels,
+	}, nil
+}
+
+func subscriptionsFromRows(rows []Subscription) ([]store.Subscription, error) {
 	out := make([]store.Subscription, len(rows))
 	for i, r := range rows {
-		out[i] = store.Subscription{
-			ID: r.ID, Filter: json.RawMessage(r.FilterJson), SinkID: r.SinkID, Template: r.Template,
-			Policy: json.RawMessage(r.PolicyJson), Name: r.Name.String, ManagedBy: r.ManagedBy,
+		var err error
+		if out[i], err = subscriptionFromRow(r); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	return out, nil
+}
+
+// labelsJSON encodes the owner labels of a sink or subscription for its
+// labels_json column; nil is "{}".
+func labelsJSON(what, id string, l map[string]string) (string, error) {
+	b, err := json.Marshal(nonNil(l))
+	if err != nil {
+		return "", fmt.Errorf("store: %s %s labels: %w", what, id, err)
+	}
+	return string(b), nil
+}
+
+// labelsFromJSON decodes a labels_json column.
+func labelsFromJSON(what, id, s string) (map[string]string, error) {
+	var l map[string]string
+	if err := json.Unmarshal([]byte(s), &l); err != nil {
+		return nil, fmt.Errorf("store: %s %s labels: %w", what, id, err)
+	}
+	return nonNil(l), nil
 }
 
 func (o txOps) FailPendingDeliveries(ctx context.Context, subscriptionID, reason string) (int64, error) {

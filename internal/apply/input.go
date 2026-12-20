@@ -39,9 +39,9 @@ type KindInfo struct {
 // Kinds returns the resource types, indexed by Sink, Watch and Subscription.
 func Kinds() [NumKinds]KindInfo {
 	return [NumKinds]KindInfo{
-		Sink:         {Name: "sink", Section: "sinks", WriteKeys: []string{"kind", "config"}},
+		Sink:         {Name: "sink", Section: "sinks", WriteKeys: []string{"kind", "config", "labels"}},
 		Watch:        {Name: "watch", Section: "watches", WriteKeys: []string{"source", "coordinates", "interval", "scheme", "labels", "policy"}},
-		Subscription: {Name: "subscription", Section: "subscriptions", WriteKeys: []string{"sink", "filter", "policy", "template"}},
+		Subscription: {Name: "subscription", Section: "subscriptions", WriteKeys: []string{"sink", "filter", "policy", "template", "labels"}},
 	}
 }
 
@@ -50,7 +50,8 @@ type Object struct {
 	Name   string
 	Body   []byte // the object as JSON: the PUT body
 	Origin string // file and position, for messages
-	// Labels are a watch's labels, or a subscription's filter.labels.
+	// Labels are the object's owner labels (labels; never a subscription's
+	// filter.labels, which select events).
 	Labels map[string]string
 	Sink   string // a subscription's sink
 }
@@ -245,16 +246,11 @@ func (s *Set) addObject(k int, item any, origin string) []error {
 		return []error{fmt.Errorf("%s: %w", origin, err)}
 	}
 	o := Object{Name: name, Body: body, Origin: origin}
-	var errs []error
-	switch k {
-	case Watch:
-		o.Labels, errs = fileLabels(obj["labels"], origin+".labels")
-	case Subscription:
+	if k == Subscription {
 		o.Sink, _ = obj["sink"].(string)
-		if f, ok := obj["filter"].(map[string]any); ok {
-			o.Labels, errs = fileLabels(f["labels"], origin+".filter.labels")
-		}
 	}
+	var errs []error
+	o.Labels, errs = fileLabels(obj["labels"], origin+".labels")
 	if len(errs) > 0 {
 		return errs
 	}

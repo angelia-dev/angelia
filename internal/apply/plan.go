@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -46,24 +47,29 @@ func (s Selector) String() string {
 	return strings.Join(parts, ",")
 }
 
-// WatchesInScope counts the file's watches whose labels match sel.
-func (s *Set) WatchesInScope(sel Selector) int {
+// InScope counts the file's objects (sinks, watches and subscriptions) whose
+// owner labels match sel.
+func (s *Set) InScope(sel Selector) int {
 	n := 0
-	for _, o := range s.Objects[Watch] {
-		if sel.Matches(o.Labels) {
-			n++
+	for k := range s.Objects {
+		for _, o := range s.Objects[k] {
+			if sel.Matches(o.Labels) {
+				n++
+			}
 		}
 	}
 	return n
 }
 
-// OutOfScope returns a warning for every watch in the files that lacks the
+// OutOfScope returns a warning for every object in the files that lacks the
 // scope's labels: it is applied, but a prune with this scope never deletes it.
 func (s *Set) OutOfScope(sel Selector) []string {
 	var out []string
-	for _, o := range s.Objects[Watch] {
-		if !sel.Matches(o.Labels) {
-			out = append(out, fmt.Sprintf("%s: watch %q: its labels lack %s, so --prune with this scope will never delete it", o.Origin, o.Name, sel))
+	for k := range s.Objects {
+		for _, o := range s.Objects[k] {
+			if !sel.Matches(o.Labels) {
+				out = append(out, fmt.Sprintf("%s: %s %q: its labels lack %s, so --prune with this scope will never delete it", o.Origin, Kinds()[k].Name, o.Name, sel))
+			}
 		}
 	}
 	return out
@@ -89,64 +95,97 @@ func Labels(v any) map[string]string {
 
 func byAPI(r Resource) bool { return r["managed_by"] == "api" }
 
-// Prunable reports whether a watch may be pruned: managed by the API and in
-// the scope. Objects managed by the watch file are never pruned.
-func Prunable(w Resource, sel Selector) bool {
-	return byAPI(w) && sel.Matches(Labels(w["labels"]))
+// Prunable reports whether a sink, watch or subscription may be pruned:
+// managed by the API and in the scope by its owner labels (labels, never a
+// subscription's filter.labels). Objects managed by the watch file are never
+// pruned.
+func Prunable(r Resource, sel Selector) bool {
+	return byAPI(r) && sel.Matches(Labels(r["labels"]))
 }
 
-// PruneWatches returns the sorted names of the watches --prune deletes: in the
-// scope (Prunable) and not in the files. Only watches carry labels in API v1,
-// so only watches are pruned.
-func PruneWatches(cur Current, set *Set, sel Selector) []string {
-	var out []string
-	for name, w := range cur[Watch] {
-		if !set.Has(Watch, name) && Prunable(w, sel) {
-			out = append(out, name)
+// Prune returns, per kind, the sorted names of the objects --prune deletes:
+// prunable and not in the files. A sink that a subscription still uses after
+// the apply and the prune is left out (Kept reports it), so the deletes,
+// subscriptions first, then watches, then sinks, do not fail on it.
+func Prune(cur Current, set *Set, sel Selector) [NumKinds][]string {
+	var out [NumKinds][]string
+	for k := range cur {
+		for _, name := range sortedKeys(cur[k]) {
+			if !set.Has(k, name) && Prunable(cur[k][name], sel) {
+				out[k] = append(out[k], name)
+			}
 		}
 	}
-	sort.Strings(out)
+	users := sinkUsers(cur, set, out[Subscription])
+	out[Sink] = slices.DeleteFunc(out[Sink], func(name string) bool { return len(users[name]) > 0 })
 	return out
 }
 
-// Kept lists the subscriptions and sinks a prune leaves alone although they
-// may be left over, each with a note on how to delete it by hand:
-//   - an API subscription not in the files whose filter.labels match the
-//     scope (filter.labels select events; they do not say who owns it);
-//   - an API sink not in the files that no subscription uses after the apply
-//     and that an API subscription in the scope used before it (a sink the
-//     files' subscriptions moved away from). Unused sinks of other teams are
-//     not listed.
-func Kept(cur Current, set *Set, sel Selector) []Change {
-	var out []Change
-	used, usedInScope := map[string]bool{}, map[string]bool{}
+// sinkUsers maps each sink name to the sorted subscriptions that use it after
+// the apply and the deletion of the subscriptions pruned: those of the files,
+// and those of the server that are not in the files and not pruned.
+func sinkUsers(cur Current, set *Set, pruned []string) map[string][]string {
+	users := map[string][]string{}
 	for _, o := range set.Objects[Subscription] {
-		used[o.Sink] = true
+		users[o.Sink] = append(users[o.Sink], o.Name)
 	}
 	for _, name := range sortedKeys(cur[Subscription]) {
-		s := cur[Subscription][name]
-		sink, _ := s["sink"].(string)
-		f, _ := s["filter"].(map[string]any)
-		inScope := byAPI(s) && sel.Matches(Labels(f["labels"]))
-		if inScope {
-			usedInScope[sink] = true
-		}
-		if set.Has(Subscription, name) {
+		if set.Has(Subscription, name) || slices.Contains(pruned, name) {
 			continue
 		}
-		used[sink] = true
-		if inScope {
+		sink, _ := cur[Subscription][name]["sink"].(string)
+		users[sink] = append(users[sink], name)
+	}
+	for k := range users {
+		sort.Strings(users[k])
+	}
+	return users
+}
+
+// Kept lists the API objects a prune leaves alone although they may be left
+// over, each with a note on why and how to delete it by hand:
+//   - a subscription not in the files, without owner labels, whose
+//     filter.labels match the scope (filter.labels select events; they do
+//     not say who owns it);
+//   - a sink in the scope and not in the files that a subscription still
+//     uses (deleting it would fail with sink-in-use);
+//   - a sink out of the scope, not in the files and unused after the prune,
+//     that a subscription in the scope used before it. Unused sinks of
+//     other teams are not listed.
+func Kept(cur Current, set *Set, sel Selector) []Change {
+	var out []Change
+	plan := Prune(cur, set, sel)
+	users := sinkUsers(cur, set, plan[Subscription])
+	usedInScope := map[string]bool{}
+	for _, name := range sortedKeys(cur[Subscription]) {
+		s := cur[Subscription][name]
+		if Prunable(s, sel) {
+			sink, _ := s["sink"].(string)
+			usedInScope[sink] = true
+		}
+		f, _ := s["filter"].(map[string]any)
+		if byAPI(s) && !set.Has(Subscription, name) && len(Labels(s["labels"])) == 0 && sel.Matches(Labels(f["labels"])) {
 			out = append(out, Change{
 				Kind: "subscription", Name: name, Change: ChangeKept,
-				Note: fmt.Sprintf("not pruned: subscriptions carry no owner labels in API v1; if it is yours, run: angelia sub delete %s", name),
+				Note: fmt.Sprintf("not pruned: its filter.labels match the scope, but they select events; it has no owner labels. If it is yours, add labels %s or run: angelia sub delete %s", sel, name),
 			})
 		}
 	}
 	for _, name := range sortedKeys(cur[Sink]) {
-		if k := cur[Sink][name]; byAPI(k) && !set.Has(Sink, name) && !used[name] && usedInScope[name] {
+		k := cur[Sink][name]
+		if !byAPI(k) || set.Has(Sink, name) {
+			continue
+		}
+		switch {
+		case Prunable(k, sel) && len(users[name]) > 0:
 			out = append(out, Change{
 				Kind: "sink", Name: name, Change: ChangeKept,
-				Note: fmt.Sprintf("not pruned: a subscription in the scope used it and none does now, but sinks carry no owner labels in API v1; if it is yours, run: angelia sink delete %s", name),
+				Note: fmt.Sprintf("not pruned: subscription %s still uses it; once it does not, run: angelia sink delete %s", strings.Join(users[name], ", "), name),
+			})
+		case !Prunable(k, sel) && len(users[name]) == 0 && usedInScope[name]:
+			out = append(out, Change{
+				Kind: "sink", Name: name, Change: ChangeKept,
+				Note: fmt.Sprintf("not pruned: a subscription in the scope used it and none does now, but its owner labels lack %s; if it is yours, run: angelia sink delete %s", sel, name),
 			})
 		}
 	}

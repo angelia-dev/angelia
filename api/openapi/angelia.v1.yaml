@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Angelia API
-  version: 0.17.0
+  version: 0.18.0
   summary: REST API of Angelia, the self-hosted release event bus.
   description: |
     REST API of an Angelia instance: manage watches, sinks and subscriptions, read the
@@ -753,6 +753,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/LabelFilter'
         - name: kind
           in: query
           description: Only sinks of these kinds.
@@ -1114,6 +1115,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/LabelFilter'
         - name: sink
           in: query
           description: Only subscriptions that deliver to this sink (by name).
@@ -2318,7 +2320,7 @@ components:
     LabelFilter:
       name: label
       in: query
-      description: Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+      description: Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
       style: form
       explode: true
       schema:
@@ -3201,6 +3203,10 @@ components:
           description: A registered sink kind (`GET /v1/plugins?interface=sink`).
         config:
           $ref: '#/components/schemas/SinkConfig'
+        labels:
+          $ref: '#/components/schemas/Labels'
+          description: Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+          default: {}
     Sink:
       description: |
         A sink as the server returns it, with every default filled in. Below the `admin` scope,
@@ -3208,7 +3214,7 @@ components:
         caller, a key the kind's `config_schema` marks `x-angelia-secret: true` is replaced by
         `[REDACTED]` and listed in `masked_fields`.
       type: object
-      required: [name, id, managed_by, kind, config, url_redacted, masked_fields]
+      required: [name, id, managed_by, kind, config, labels, url_redacted, masked_fields]
       properties:
         name:
           $ref: '#/components/schemas/Name'
@@ -3222,6 +3228,10 @@ components:
           description: A registered sink kind (`GET /v1/plugins?interface=sink`).
         config:
           $ref: '#/components/schemas/SinkConfig'
+        labels:
+          $ref: '#/components/schemas/Labels'
+          description: Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+          default: {}
         url_redacted:
           description: Whether the URLs in `config` were cut to `scheme://host` because the token's scope is below `admin`.
           type: boolean
@@ -3392,10 +3402,14 @@ components:
           type: string
           maxLength: 32768
           default: ''
+        labels:
+          $ref: '#/components/schemas/Labels'
+          description: Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+          default: {}
     Subscription:
       description: A subscription as the server returns it, with every default filled in.
       type: object
-      required: [name, id, managed_by, sink, filter, policy, template]
+      required: [name, id, managed_by, sink, filter, policy, template, labels]
       properties:
         name:
           $ref: '#/components/schemas/Name'
@@ -3416,6 +3430,10 @@ components:
           type: string
           maxLength: 32768
           default: ''
+        labels:
+          $ref: '#/components/schemas/Labels'
+          description: Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+          default: {}
     SubscriptionFilter:
       description: All given keys must match. An empty filter matches every `release.published` event.
       type: object
@@ -3429,7 +3447,7 @@ components:
           default: []
         labels:
           $ref: '#/components/schemas/Labels'
-          description: The event's watch must carry all of these labels with equal values.
+          description: The event's watch must carry all of these labels with equal values. Not the subscription's own `labels`, which only say who owns it.
           default: {}
         bump:
           description: Bumps. Empty means any. Narrows the watch's `policy.bump`.
@@ -4691,6 +4709,8 @@ components:
         config:
           url: https://ci.example.com/hooks/angelia
           secret_env: CI_WEBHOOK_SECRET
+        labels:
+          team: ci
     Sink:
       summary: A webhook sink as an admin token sees it; the secret is only named
       value:
@@ -4702,6 +4722,8 @@ components:
           url: https://ci.example.com/hooks/angelia
           secret_env: CI_WEBHOOK_SECRET
           timeout: 10s
+        labels:
+          team: ci
         url_redacted: false
         masked_fields: []
     SinkPage:
@@ -4716,6 +4738,8 @@ components:
               url: https://ci.example.com
               secret_env: CI_WEBHOOK_SECRET
               timeout: 10s
+            labels:
+              team: ci
             url_redacted: true
             masked_fields: []
         next_cursor: null
@@ -4948,7 +4972,7 @@ components:
         next_cursor: null
 
     SubscriptionPut:
-      summary: Minor and major releases of the platform team's watches, to CI
+      summary: Minor and major releases of the platform team's watches, to CI; owned by the CI team
       value:
         sink: ci-webhook
         filter:
@@ -4958,6 +4982,8 @@ components:
           type: [release.published, release.yanked]
         policy:
           cooldown: 24h
+        labels:
+          team: ci
     Subscription:
       summary: The subscription with defaults filled in
       value:
@@ -4976,6 +5002,8 @@ components:
           prerelease: null
           cooldown: 24h
         template: ''
+        labels:
+          team: ci
     SubscriptionPage:
       summary: A page with one subscription, the last page
       value:
@@ -4995,6 +5023,8 @@ components:
               prerelease: null
               cooldown: 24h
             template: ''
+            labels:
+              team: ci
         next_cursor: null
     DeliveryDead:
       summary: A dead delivery (the receiver answered 404)
@@ -5270,6 +5300,8 @@ components:
           url: https://ci.example.com
           secret_env: CI_WEBHOOK_SECRET
           timeout: 10s
+        labels:
+          team: ci
         url_redacted: true
         masked_fields: []
     ProblemCrossOwnerReference:

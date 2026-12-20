@@ -22,5 +22,8 @@
     "prerelease": null,
     "cooldown": "24h"
   },
-  "template": ""
+  "template": "",
+  "labels": {
+    "team": "ci"
+  }
 }

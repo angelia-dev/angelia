@@ -21,6 +21,8 @@ export interface SubscriptionFormState {
   prerelease: '' | (typeof PRERELEASE)[number] // '' inherits the watch's mode
   cooldown: string
   template: string
+  /** Owner labels (who manages it, for `apply --prune -l`), not `filter.labels`: not edited here, carried over on edit. */
+  ownerLabels: Record<string, string>
 }
 
 export const emptySubscriptionForm = (): SubscriptionFormState => ({
@@ -34,6 +36,7 @@ export const emptySubscriptionForm = (): SubscriptionFormState => ({
   prerelease: '',
   cooldown: '0',
   template: '',
+  ownerLabels: {},
 })
 
 export const subscriptionToForm = (s: Subscription): SubscriptionFormState => ({
@@ -47,6 +50,7 @@ export const subscriptionToForm = (s: Subscription): SubscriptionFormState => ({
   prerelease: s.policy.prerelease ?? '',
   cooldown: s.policy.cooldown,
   template: s.template,
+  ownerLabels: { ...s.labels },
 })
 
 /** The `PUT /v1/subscriptions/{name}` body; the name is the path. */
@@ -61,6 +65,7 @@ export const formToSubscriptionWrite = (f: SubscriptionFormState): SubscriptionW
   },
   policy: { prerelease: f.prerelease === '' ? null : f.prerelease, cooldown: f.cooldown.trim() || '0' },
   template: f.template,
+  labels: f.ownerLabels,
 })
 
 /** Checks that mirror SubscriptionWrite; keys are the JSON pointers the API uses. */

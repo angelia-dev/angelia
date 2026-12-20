@@ -60,6 +60,7 @@ func cases(e Engine) []testCase {
 		{"NamedListsAndLookups", testNamedListsAndLookups},
 		{"NamesUniqueAcrossOwners", testNamesUniqueAcrossOwners},
 		{"NoSkippedEventUnderConcurrentWriters", testNoSkippedEventUnderConcurrentWriters},
+		{"OwnerLabelsOfSinksAndSubscriptions", testOwnerLabels},
 		{"PendingRelease", testPendingRelease},
 		{"PinUIIdentity", testPinUIIdentity},
 		{"PruneHistoryCursorNotReused", testPruneHistoryCursorNotReused},

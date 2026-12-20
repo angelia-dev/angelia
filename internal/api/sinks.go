@@ -225,7 +225,7 @@ func (s *Server) sinkJSONOf(k store.Sink, scope Scope) (sinkJSON, error) {
 	if err := json.Unmarshal(k.ConfigEncrypted, &cfg); err != nil {
 		return sinkJSON{}, fmt.Errorf("sink %s: stored configuration: %w", k.ID, err)
 	}
-	out := sinkJSON{Name: k.Name, ID: k.ID, ManagedBy: ownerOf(k), Kind: k.Kind, Config: cfg, MaskedFields: []string{}}
+	out := sinkJSON{Name: k.Name, ID: k.ID, ManagedBy: ownerOf(k), Kind: k.Kind, Config: cfg, Labels: nonNilLabels(k.Labels), MaskedFields: []string{}}
 	masked := map[string]bool{}
 	mask := func(at []string, set func(any)) {
 		set(Masked)
@@ -387,12 +387,15 @@ func (s *Server) ListSinks(ctx context.Context, req ListSinksRequestObject) (Lis
 	if req.Params.Kind != nil {
 		kinds = *req.Params.Kind
 	}
+	labels := labelFilter(req.Params.Label)
 	items, next, err := pageByName(cur, pageLimit(req.Params.Limit),
 		func(afterName, afterID string, n int) ([]store.Sink, error) {
 			return s.opts.Store.ListNamedSinks(ctx, afterName, afterID, n)
 		},
 		func(k store.Sink) (string, string) { return k.Name, k.ID },
-		func(k store.Sink) (bool, error) { return len(kinds) == 0 || slices.Contains(kinds, k.Kind), nil })
+		func(k store.Sink) (bool, error) {
+			return (len(kinds) == 0 || slices.Contains(kinds, k.Kind)) && hasLabels(k.Labels, labels), nil
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +422,7 @@ func (s *Server) parseSinkBody(name string, raw []byte) (k watchfile.Sink, inval
 	kind, _ := obj["kind"].(string)
 	cfg, _ := obj["config"].(map[string]any)
 	secret, env := s.checkSinkConfig(kind, cfg)
-	parsed := dropReservedEnvDuplicates(parseErrors(perrs), env)
+	parsed := dropReservedEnvDuplicates(parseErrors(perrs, "labels"), env)
 	return k, append(append(invalid, parsed...), secret...), env
 }
 
@@ -462,7 +465,7 @@ func (s *Server) PutSink(ctx context.Context, req PutSinkRequestObject) (PutSink
 		if cur != nil {
 			current = sinkETag(*cur)
 		}
-		row := store.Sink{Kind: k.Kind, ConfigEncrypted: k.Config, Name: k.Name, ManagedBy: store.ManagedByAPI}
+		row := store.Sink{Kind: k.Kind, ConfigEncrypted: k.Config, Name: k.Name, ManagedBy: store.ManagedByAPI, Labels: k.Labels}
 		switch {
 		case cur == nil:
 			row.ID = s.opts.NewID()
@@ -472,7 +475,7 @@ func (s *Server) PutSink(ctx context.Context, req PutSinkRequestObject) (PutSink
 				return err
 			}
 			change = ChangeCreated
-		case cur.Kind != k.Kind || !bytes.Equal(cur.ConfigEncrypted, k.Config):
+		case cur.Kind != k.Kind || !bytes.Equal(cur.ConfigEncrypted, k.Config) || !sameLabels(cur.Labels, k.Labels):
 			row.ID = cur.ID
 			if err := tx.UpdateSink(ctx, row); err != nil {
 				return err
