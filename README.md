@@ -17,6 +17,7 @@ Detect → normalize → deliver.
 - [docs/ESTIMATION.md](docs/ESTIMATION.md): how stories are sized and which model an agent uses
 - [docs/private-registries.md](docs/private-registries.md): private registries and mirrors (Artifactory, Nexus, Verdaccio)
 - [docs/admin-ui.md](docs/admin-ui.md): the admin web UI, its roles, GitHub sign-in and deploy notes
+- [docs/security.md](docs/security.md): threat model (STRIDE), trust boundaries and residual risks (draft)
 - [docs/adr/](docs/adr/README.md): architecture decision records
 
 Work is tracked on the [Angelia Roadmap](https://github.com/orgs/angelia-dev/projects) board. Contributors, human or AI, start with [AGENTS.md](AGENTS.md).
