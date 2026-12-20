@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/angelia-dev/angelia/internal/buildinfo"
 	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/secrets"
 	"github.com/angelia-dev/angelia/internal/source"
@@ -128,6 +129,9 @@ type Options struct {
 	// UIAccess is the instance's ui.access list, which GET /v1/access shows
 	// (read-only; the pins of its login entries are read from Store).
 	UIAccess []config.UIAccess
+	// Build is the instance's build, which GET /v1/version shows. Empty
+	// (no Version): buildinfo.Read().
+	Build buildinfo.Info
 }
 
 // UIAuthPath is where the api role mounts Options.UIAuth.
@@ -169,6 +173,7 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	opts.Build = defaultBuild(opts.Build)
 	if opts.NewID == nil {
 		opts.NewID = func() string { return ulid.New(opts.Now()) }
 	}

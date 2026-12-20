@@ -71,6 +71,32 @@ describe('app shell', () => {
     expect(menu.querySelector('img')).toHaveAttribute('src', 'https://avatars.example/1.png')
   })
 
+  it('shows the instance version in the footer, fetched once', async () => {
+    const api = mockApi({
+      '/v1/me': me({ role: 'viewer', scope: 'read' }),
+      '/v1/version': { version: '0.3.0', commit: '4f2a9c1e8b7d6a5f3e2c1b0a9d8e7f6a5b4c3d2e', built_at: '2026-12-18T09:30:00.000Z', go_version: 'go1.24.4' },
+      ...empty,
+    })
+    renderApp('/ui/watches')
+    const footer = await screen.findByTestId('server-version')
+    expect(footer).toHaveTextContent('Angelia v0.3.0')
+    expect(footer).toHaveAttribute('title', expect.stringContaining('commit 4f2a9c1e8b7d'))
+    await userEvent.click(screen.getByRole('link', { name: 'Events' }))
+    await screen.findByRole('link', { name: 'Events', current: 'page' })
+    expect(api.count('/v1/version')).toBe(1)
+  })
+
+  it('shows a dev build with its short commit, and nothing when the version fails', async () => {
+    mockApi({ '/v1/me': me(), '/v1/version': { version: 'dev', commit: 'abcdef1234', built_at: null, go_version: 'go1.24.4' }, ...empty })
+    const { unmount } = renderApp('/ui/watches')
+    expect(await screen.findByTestId('server-version')).toHaveTextContent('Angelia dev · abcdef1')
+    unmount()
+    mockApi({ '/v1/me': me(), '/v1/version': problem(500, 'Internal error'), ...empty })
+    renderApp('/ui/watches')
+    await screen.findByRole('navigation', { name: 'Main' })
+    expect(screen.queryByTestId('server-version')).not.toBeInTheDocument()
+  })
+
   it('hides the admin entry from a viewer and refuses the admin route', async () => {
     mockApi({ '/v1/me': me({ role: 'viewer', scope: 'read' }), ...empty })
     renderApp('/ui/admin')

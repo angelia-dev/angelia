@@ -3,6 +3,7 @@ import type { components } from './schema'
 type S = components['schemas']
 
 export type Me = S['Me']
+export type ServerVersion = S['ServerVersion']
 export type UiRole = S['UiRole']
 export type Watch = S['Watch']
 export type WatchPolicy = S['WatchPolicy']
