@@ -34,7 +34,8 @@ is watched, edit the watch file and restart the process, or use the API with a t
 - [`angelia import`](cli.md#import), which builds a watch file from `requirements.txt` or `package.json`;
 - [`angelia backup` and `angelia restore`](operations/backup.md) for SQLite;
 - the hourly [history retention job](configuration.md#retention) (`history.retention`, 90 days by default);
-- `GET /v1/version` and the version in the admin UI's footer.
+- `GET /v1/version` and the version in the admin UI's footer;
+- owner `labels` on sinks and subscriptions, so `angelia apply --prune -l` can manage them too (see [watch-file.md](watch-file.md)).
 
 **In 0.2.0:** the pull API (consumers), the MCP server (`angelia mcp` and `/mcp`), API tokens and the `angelia token`
 commands, and the Postgres store (`postgres://` DSN) with the `full/` compose stack.
@@ -43,13 +44,15 @@ commands, and the Postgres store (`postgres://` DSN) with the `full/` compose st
 
 1. **Take a backup first.** On SQLite, `angelia backup` (new in 0.3.0, see [operations/backup.md](operations/backup.md));
    on Postgres, `pg_dump`.
-2. **Migrations run by themselves.** `angelia serve` applies migrations 00022 to 00024 at start, under a lock. They
-   are additive: two tables for the admin UI sessions, one for adopted watch-file objects, and one index on events. No
-   row is rewritten.
+2. **Migrations run by themselves.** `angelia serve` applies migrations 00022 to 00025 at start, under a lock. They
+   are additive: two tables for the admin UI sessions, one for adopted watch-file objects, one index on events, and a
+   `labels` column on sinks and subscriptions. No row is rewritten.
 3. **History retention is on by default.** `history.retention` is new, and without it every process with the
    `scheduler` role prunes events (and their delivered and dead deliveries) older than **90 days** (`2160h`) every hour. The first run, about a
    minute after the start, may delete a lot on an old instance. To keep every event, set `history.retention: off`
    before you upgrade. See [Retention](configuration.md#retention).
+4. **Upgrade the CLI with the server.** An older `angelia apply` (or any client) that PUTs a sink or subscription
+   without `labels` resets its owner labels to `{}`.
 
 ## 1. Install the binary
 
