@@ -252,7 +252,7 @@ func checkNotInUse(ctx context.Context, path string) error {
 	if errors.As(err, &se) {
 		switch se.Code() & 0xff { // the primary code, without the extended bits
 		case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
-			return fmt.Errorf("%w: %s is open in another process (%v); stop `angelia serve` before a restore", ErrInUse, path, err)
+			return fmt.Errorf("%w: %s is open in another process (%w); stop `angelia serve` before a restore", ErrInUse, path, err)
 		}
 	}
 	return fmt.Errorf("store: lock probe of %s: %w", path, err)
