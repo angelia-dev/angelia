@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,19 +40,47 @@ func TestApplyPruneRefusesEmptyScope(t *testing.T) {
 	a.must("apply", "-f", writeTemp(t, "base.yaml", applyBase))
 	empty := writeTemp(t, "empty.yaml", "version: 1\nwatches:\n  - {name: web-thing, source: npm, coordinates: {name: vue}, labels: {team: web}}\n")
 	_, _, err := a.run("apply", "-f", empty, "--prune", "-l", "team=platform")
-	if err == nil || !strings.Contains(err.Error(), "refusing to prune: the files hold no watch with the labels team=platform") {
+	if err == nil || !strings.Contains(err.Error(), "refusing to prune: the files hold no sink with the labels team=platform, but --prune would delete 1 sink old-sink; the files hold no watch") {
 		t.Fatalf("err = %v", err)
 	}
 	if got := strings.Join(a.names("watch"), ","); got != "npm-react,pypi-old,pypi-requests,web-thing" {
 		t.Errorf("watches after the refused prune: %s", got)
 	}
 	out, errOut, err := a.run("apply", "-f", empty, "--prune", "-l", "team=platform", "--dry-run")
-	if err != nil || !strings.Contains(errOut, "warning: the files hold no watch") || !strings.Contains(out, "3 deleted") {
+	// three watches, old-sub and platform-to-ci, then old-sink (platform-ci is still used by
+	// web-sub and legacy-sub)
+	if err != nil || !strings.Contains(errOut, "warning: the files hold no sink with the labels team=platform") || !strings.Contains(out, "6 deleted") {
 		t.Errorf("dry run: err %v\nstdout %s\nstderr %s", err, out, errOut)
 	}
 	out = a.must("apply", "-f", empty, "--prune", "-l", "team=platform", "--prune-allow-empty")
-	if !strings.Contains(out, "3 deleted") || strings.Join(a.names("watch"), ",") != "web-thing" {
+	if !strings.Contains(out, "6 deleted") || strings.Join(a.names("watch"), ",") != "web-thing" ||
+		strings.Join(a.names("sub"), ",") != "legacy-sub,web-sub" || strings.Join(a.names("sink"), ",") != "idle-sink,platform-ci" {
 		t.Errorf("--prune-allow-empty:\n%s", out)
+	}
+	if !strings.Contains(out, "sink/platform-ci kept (not pruned: subscription legacy-sub, web-sub still uses it") {
+		t.Errorf("the sink in the scope that others still use is not reported kept:\n%s", out)
+	}
+}
+
+// The empty-scope guard holds per kind: a file whose only object in the
+// scope is a sink does not let --prune delete the scope's watches and
+// subscriptions.
+func TestApplyPruneRefusesEmptyKind(t *testing.T) {
+	a := newApplyEnv(t)
+	a.must("apply", "-f", writeTemp(t, "base.yaml", applyBase))
+	sinkOnly := writeTemp(t, "sink-only.yaml", "version: 1\nsinks:\n"+
+		"  - {name: platform-ci, kind: webhook, config: {url: \"https://ci.example.org/hooks/angelia\", secret_env: CI_WEBHOOK_SECRET}, labels: {team: platform}}\n"+
+		"  - {name: old-sink, kind: webhook, config: {url: \"https://old.example.org/hook\", secret_env: CI_WEBHOOK_SECRET}, labels: {team: platform}}\n")
+	_, _, err := a.run("apply", "-f", sinkOnly, "--prune", "-l", "team=platform")
+	if err == nil || !strings.Contains(err.Error(), "refusing to prune: the files hold no watch with the labels team=platform, but --prune would delete 3 watches npm-react, pypi-old, pypi-requests; "+
+		"the files hold no subscription with the labels team=platform, but --prune would delete 2 subscriptions old-sub, platform-to-ci;") || strings.Contains(err.Error(), "no sink") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := strings.Join(a.names("watch"), ","); got != "npm-react,pypi-old,pypi-requests,web-thing" {
+		t.Errorf("watches after the refused prune: %s", got)
+	}
+	if got := strings.Join(a.names("sub"), ","); got != "legacy-sub,old-sub,platform-to-ci,web-sub" {
+		t.Errorf("subscriptions after the refused prune: %s", got)
 	}
 }
 
@@ -60,7 +89,7 @@ func TestApplyFailedPutDoesNotPrune(t *testing.T) {
 	a := newApplyEnv(t)
 	a.must("apply", "-f", writeTemp(t, "base.yaml", applyBase))
 	bad := writeTemp(t, "bad.yaml", "version: 1\nwatches:\n  - {name: pypi-requests, source: pypi, coordinates: {name: requests}, interval: 1m, labels: {team: platform}}\n")
-	out, _, err := a.run("apply", "-f", bad, "--prune", "-l", "team=platform")
+	out, _, err := a.run("apply", "-f", bad, "--prune", "-l", "team=platform", "--prune-allow-empty")
 	if err == nil || !strings.Contains(err.Error(), `apply stopped at watch "pypi-requests"`) || !strings.Contains(err.Error(), "422") {
 		t.Fatalf("err = %v (the cause must be in the error)", err)
 	}
@@ -102,10 +131,17 @@ func (f *pruneFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, `{"items":[`+strings.Join(items, ",")+`],"next_cursor":null}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/subscriptions":
-		// in the scope and not in the file: reported kept even when the prune stops
-		_, _ = io.WriteString(w, `{"items":[{"name":"listens","managed_by":"api","sink":"s","filter":{"labels":{"team":"p"}}}],"next_cursor":null}`)
+		// listens: no owner labels, listens to the scope: reported kept even
+		// when the prune stops; owned: pruned first
+		_, _ = io.WriteString(w, `{"items":[{"name":"listens","managed_by":"api","sink":"s","labels":{},"filter":{"labels":{"team":"p"}}},`+
+			`{"name":"owned","managed_by":"api","sink":"owned-sink","labels":{"team":"p"},"filter":{}}],"next_cursor":null}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/sinks":
-		_, _ = io.WriteString(w, `{"items":[],"next_cursor":null}`)
+		// owned-sink is pruned last, so the stop on gone-c skips it
+		_, _ = io.WriteString(w, `{"items":[{"name":"owned-sink","managed_by":"api","labels":{"team":"p"}}],"next_cursor":null}`)
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/subscriptions/owned":
+		_, _ = io.WriteString(w, `{"name":"owned","managed_by":"api","labels":{"team":"p"}}`)
+	case r.Method == http.MethodDelete && r.URL.Path == "/v1/subscriptions/owned":
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut:
 		w.Header().Set("Angelia-Change", "unchanged")
 		_, _ = io.WriteString(w, watch(name, "p")) //nolint:gosec // test fake, JSON to a test client
@@ -134,17 +170,20 @@ func TestApplyPrunePaths(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	f := writeTemp(t, "f.yaml", "version: 1\nwatches:\n  - {name: keep, source: pypi, coordinates: {name: x}, labels: {team: p}}\n")
-	out, _, err := runCLI(t, "apply", "-f", f, "--prune", "-l", "team=p", "--server", srv.URL, "--token", testToken)
-	if err == nil || !strings.Contains(err.Error(), `prune stopped at watch "gone-c", not deleted: gone-c, gone-d: 500`) {
+	out, _, err := runCLI(t, "apply", "-f", f, "--prune", "-l", "team=p", "--prune-allow-empty", "--server", srv.URL, "--token", testToken)
+	if err == nil || !strings.Contains(err.Error(), `prune stopped at watch "gone-c", not deleted: gone-c, gone-d, owned-sink: 500`) {
 		t.Fatalf("err = %v", err)
 	}
 	golden(t, "apply-prune-paths.table", out)
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	for _, s := range fake.seen {
-		if s == "DELETE /v1/watches/gone-b" || s == "DELETE /v1/watches/gone-d" || s == "DELETE /v1/watches/gone-0" {
+		if s == "DELETE /v1/watches/gone-b" || s == "DELETE /v1/watches/gone-d" || s == "DELETE /v1/watches/gone-0" || strings.HasPrefix(s, "DELETE /v1/sinks/") {
 			t.Errorf("sent %s", s)
 		}
+	}
+	if i := slices.Index(fake.seen, "DELETE /v1/subscriptions/owned"); i < 0 || i > slices.Index(fake.seen, "GET /v1/watches/gone-0") {
+		t.Errorf("the subscription must be deleted first: %v", fake.seen)
 	}
 }
 

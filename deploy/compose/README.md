@@ -5,18 +5,16 @@ pipeline, see [docs/operations/release.md](../../docs/operations/release.md)):
 
 | Directory | What it runs | Status |
 |---|---|---|
-| [`sqlite/`](sqlite/compose.yaml) | One Angelia container, SQLite on a named volume (the "homelab" mode of [architecture.md §7](../../docs/architecture.md#7-deployment)) | Ready, once `0.2.0` is released and the package is public |
-| [`full/`](full/compose.yaml) | Angelia with Postgres, plus an apprise-api sidecar that is not wired yet | Needs `0.2.0`, the first image with Postgres support; not run by CI (see below) |
+| [`sqlite/`](sqlite/compose.yaml) | One Angelia container, SQLite on a named volume (the "homelab" mode of [architecture.md §7](../../docs/architecture.md#7-deployment)) | Ready; run end to end by CI |
+| [`full/`](full/compose.yaml) | Angelia with Postgres, plus an apprise-api sidecar that is not wired yet | Ready; not run by CI (see below) |
 
 ## Before you start
 
-- **The compose files pin `0.2.0`**, the first image with Postgres support (#85). It is planned and
-  not released yet, so until it is, `docker compose up` fails with a pull error. `0.1.2` is the
-  latest published image and is enough for the SQLite example alone (change the tag; the
-  Postgres stack needs `0.2.0`). The GitHub Container Registry package is still private: pulling
-  it anonymously works only once the package is public, otherwise `docker login ghcr.io`. Add the
-  digest of the released image once it is published and verified (`cosign verify`, see the release
-  doc). The first-run guide is [docs/install.md](../../docs/install.md).
+- **The compose files pin `0.3.0`**. The image on the GitHub Container Registry is public:
+  `docker compose pull` works without a login. Postgres support needs `0.2.0` or newer; the
+  [admin UI](../../docs/admin-ui.md) needs `0.3.0`. Add the digest of the released image once it
+  is published and verified (`cosign verify`, see the release doc), as `0.3.0@sha256:…` on the
+  `image:` line. The first-run guide is [docs/install.md](../../docs/install.md).
 - **Pins are refreshed by hand** until Dependabot covers compose files. Third-party images
   (postgres, busybox, apprise) carry a tag and a `@sha256:` digest. The digest moves with the
   tag, so re-pin the digest when you bump a tag, and check that it matches the registry.
@@ -27,7 +25,7 @@ pipeline, see [docs/operations/release.md](../../docs/operations/release.md)):
 ```sh
 cd deploy/compose/sqlite
 # The first admin token, once (see "The first API token" below):
-docker run --rm ghcr.io/angelia-dev/angelia:0.2.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d
 docker compose ps          # "healthy" after the first probe
 docker compose logs -f angelia
@@ -92,7 +90,7 @@ with an empty token table, stores it as the admin token `bootstrap`.
 ```sh
 cd deploy/compose/full
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
-docker run --rm ghcr.io/angelia-dev/angelia:0.2.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d       # postgres first, then angelia when postgres is healthy
 docker compose ps          # both "healthy" after the first probes
 ```
@@ -105,7 +103,9 @@ docker compose ps          # both "healthy" after the first probes
   `ANGELIA_DATABASE_DSN`. See [docs/configuration.md](../../docs/configuration.md#database).
 - **This stack is not run by CI.** The `quickstart` job covers the SQLite example only; the Go
   tests check this file's structure and the Postgres store itself runs in the `test` job.
-  Run `docker compose up` on it once yourself before you rely on it.
+  It was run by hand on 2026-12-20 (#85): a fresh install, and an upgrade of a `0.2.0` volume to
+  `main`, both migrated and started every role. Run `docker compose up` on it once yourself
+  before you rely on it.
 - **apprise** (`caronc/apprise`, the apprise-api image) is in the `not-wired` profile. Nothing
   calls it: the chat sink that would use it does not exist yet (#120).
 - The bootstrap token works as in the SQLite stack ([above](#the-first-api-token)); the file goes

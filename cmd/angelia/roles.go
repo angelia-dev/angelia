@@ -20,6 +20,7 @@ import (
 	"github.com/angelia-dev/angelia/internal/detect"
 	"github.com/angelia-dev/angelia/internal/dispatch"
 	"github.com/angelia-dev/angelia/internal/event"
+	"github.com/angelia-dev/angelia/internal/housekeeping"
 	"github.com/angelia-dev/angelia/internal/metrics"
 	"github.com/angelia-dev/angelia/internal/netguard"
 	"github.com/angelia-dev/angelia/internal/scheduler"
@@ -426,10 +427,14 @@ type pipelineDeps struct {
 }
 
 // pipelineRoles holds the scheduler and dispatcher roles of a process; a
-// role not selected is nil.
+// role not selected is nil. housekeeping, the retention job, comes with the
+// scheduler: it is the role a single-process install always runs and the
+// one that writes the event log. Several scheduler replicas may each run it
+// (the prune deletes are batched and idempotent).
 type pipelineRoles struct {
-	scheduler  *scheduler.Scheduler
-	dispatcher *dispatch.Dispatcher
+	scheduler    *scheduler.Scheduler
+	dispatcher   *dispatch.Dispatcher
+	housekeeping *housekeeping.Job
 }
 
 // newPipelineRoles builds the selected scheduler and dispatcher roles on
@@ -486,6 +491,16 @@ func newPipelineRoles(d pipelineDeps, withScheduler, withDispatcher bool) (pipel
 		if err != nil {
 			return out, err
 		}
+		var hkM housekeeping.Metrics // a nil *metrics.Metrics must stay a nil interface
+		if d.metrics != nil {
+			hkM = d.metrics
+		}
+		// history.retention (90 days by default, off keeps the events);
+		// UI sessions always follow store.UISessionRetention.
+		r := d.cfg.History.Retention
+		out.housekeeping = housekeeping.New(d.store, housekeeping.Options{
+			Retention: r.Duration, KeepEvents: r.Off(), Logger: d.log, Metrics: hkM,
+		})
 	}
 	if withDispatcher {
 		if err := checkExecCommands(d.cfg); err != nil {

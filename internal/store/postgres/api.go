@@ -36,7 +36,7 @@ func (s *Store) ListNamedSinks(ctx context.Context, afterName, afterID string, l
 	if err != nil {
 		return nil, wrap(err, "list named sinks", afterName)
 	}
-	return sinksFromRows(rows), nil
+	return sinksFromRows(rows)
 }
 
 // ListNamedSubscriptions implements [store.APIReader].
@@ -45,7 +45,7 @@ func (s *Store) ListNamedSubscriptions(ctx context.Context, afterName, afterID s
 	if err != nil {
 		return nil, wrap(err, "list named subscriptions", afterName)
 	}
-	return subscriptionsFromRows(rows), nil
+	return subscriptionsFromRows(rows)
 }
 
 // WatchByName implements [store.APIReader].
@@ -163,7 +163,7 @@ func (o txOps) SinkByName(ctx context.Context, name string) (store.Sink, error) 
 	if err != nil {
 		return store.Sink{}, wrap(err, "sink by name", name)
 	}
-	return sinkFromRow(r), nil
+	return sinkFromRow(r)
 }
 
 func (o txOps) SubscriptionByName(ctx context.Context, name string) (store.Subscription, error) {
@@ -171,7 +171,7 @@ func (o txOps) SubscriptionByName(ctx context.Context, name string) (store.Subsc
 	if err != nil {
 		return store.Subscription{}, wrap(err, "subscription by name", name)
 	}
-	return subscriptionFromRow(r), nil
+	return subscriptionFromRow(r)
 }
 
 func (o txOps) SubscriptionsBySink(ctx context.Context, sinkID string) ([]store.Subscription, error) {
@@ -179,7 +179,7 @@ func (o txOps) SubscriptionsBySink(ctx context.Context, sinkID string) ([]store.
 	if err != nil {
 		return nil, wrap(err, "subscriptions by sink", sinkID)
 	}
-	return subscriptionsFromRows(rows), nil
+	return subscriptionsFromRows(rows)
 }
 
 func (o txOps) GetSink(ctx context.Context, id string) (store.Sink, error) {
@@ -187,7 +187,7 @@ func (o txOps) GetSink(ctx context.Context, id string) (store.Sink, error) {
 	if err != nil {
 		return store.Sink{}, wrap(err, "get sink", id)
 	}
-	return sinkFromRow(r), nil
+	return sinkFromRow(r)
 }
 
 func (o txOps) GetSubscription(ctx context.Context, id string) (store.Subscription, error) {
@@ -195,7 +195,7 @@ func (o txOps) GetSubscription(ctx context.Context, id string) (store.Subscripti
 	if err != nil {
 		return store.Subscription{}, wrap(err, "get subscription", id)
 	}
-	return subscriptionFromRow(r), nil
+	return subscriptionFromRow(r)
 }
 
 func (o txOps) GetDelivery(ctx context.Context, id string) (store.Delivery, error) {

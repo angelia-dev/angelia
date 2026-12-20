@@ -347,6 +347,15 @@ func (p *parser) labels(n *yaml.Node, jp string) map[string]string {
 	return out
 }
 
+// ownerLabels reads the optional labels key of a sink or subscription, with
+// the rules of a watch's labels; {} when absent or null.
+func (p *parser) ownerLabels(m map[string]*yaml.Node, jp string) map[string]string {
+	if ln := m["labels"]; ln != nil {
+		return p.labels(ln, jp+".labels")
+	}
+	return map[string]string{}
+}
+
 func (p *parser) name(m map[string]*yaml.Node, jp string, parent *yaml.Node, seen map[string]int) string {
 	n := m["name"]
 	if n == nil {
@@ -430,11 +439,11 @@ func (p *parser) top(root *yaml.Node) *File {
 
 func (p *parser) sink(n *yaml.Node, jp string, seen map[string]int) (Sink, bool) {
 	before := len(p.errs)
-	m := p.mapping(n, jp, "name", "kind", "config")
+	m := p.mapping(n, jp, "name", "kind", "config", "labels")
 	if m == nil {
 		return Sink{}, false
 	}
-	s := Sink{Line: n.Line}
+	s := Sink{Line: n.Line, Labels: p.ownerLabels(m, jp)}
 	s.Name = p.name(m, jp, n, seen)
 	if kn := p.need(m, "kind", jp+".kind", n); kn != nil {
 		if kn.Kind == yaml.ScalarNode && kn.Value == ExecKind {
@@ -1083,11 +1092,11 @@ func (p *parser) policy(n *yaml.Node, jp string, out *Policy) {
 
 func (p *parser) subscription(n *yaml.Node, jp string, seen map[string]int) (Subscription, bool) {
 	before := len(p.errs)
-	m := p.mapping(n, jp, "name", "sink", "filter", "policy", "template")
+	m := p.mapping(n, jp, "name", "sink", "filter", "policy", "template", "labels")
 	if m == nil {
 		return Subscription{}, false
 	}
-	s := Subscription{Line: n.Line}
+	s := Subscription{Line: n.Line, Labels: p.ownerLabels(m, jp)}
 	s.Name = p.name(m, jp, n, seen)
 	if sn := p.need(m, "sink", jp+".sink", n); sn != nil {
 		s.Sink, _ = p.str(sn, jp+".sink")

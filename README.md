@@ -10,7 +10,7 @@ Detect → normalize → deliver.
 
 ## Status
 
-**Installable pre-release (v0.1.x).** Signed binaries and a container image are built by the release pipeline. **Push mode is usable:** describe watches, sinks and subscriptions in a [watch file](docs/watch-file.md) and Angelia delivers signed webhooks, GitHub dispatches, [GitLab pipeline triggers](docs/gitlab-pipeline-trigger.md), chat messages and [MQTT messages](docs/mqtt.md). **The REST API, the CLI client commands, the pull API, SSE and MCP need an API token** ([ADR 0030](docs/adr/0030-api-tokens.md)): create the first one as in [docs/install.md](docs/install.md#4-create-your-first-api-token). The Postgres store, the pull API and MCP are on `main` and ship with the next release. Start with [docs/install.md](docs/install.md). Part of the [angelia-dev](https://github.com/angelia-dev) organization. Design docs:
+**Installable pre-release (v0.3.x).** Signed binaries and a container image are built by the release pipeline. **Push mode is usable:** describe watches, sinks and subscriptions in a [watch file](docs/watch-file.md) and Angelia delivers signed webhooks, GitHub dispatches, [GitLab pipeline triggers](docs/gitlab-pipeline-trigger.md), chat messages and [MQTT messages](docs/mqtt.md). **The REST API, the CLI client commands, the pull API, SSE and MCP need an API token** ([ADR 0030](docs/adr/0030-api-tokens.md)): create the first one as in [docs/install.md](docs/install.md#4-create-your-first-api-token). The store is SQLite or Postgres, and an [admin UI](docs/admin-ui.md) is embedded in the binary. Start with [docs/install.md](docs/install.md). Part of the [angelia-dev](https://github.com/angelia-dev) organization. Design docs:
 
 - [docs/prd.md](docs/prd.md): problem, market, goals, requirements, roadmap
 - [docs/architecture.md](docs/architecture.md): components, event contract, language choice, Phase 0 benchmarks
@@ -39,8 +39,8 @@ Follow [docs/install.md](docs/install.md): install a [release](https://github.co
 binary and verify it, run it with SQLite (with a systemd unit), and get a first signed webhook delivered.
 
 Container images and Docker Compose examples are in [deploy/compose/](deploy/compose/README.md):
-one container with SQLite on a volume, and a full stack with Postgres. The GitHub Container
-Registry package is not public yet, so pulling the image needs a login for now.
+one container with SQLite on a volume, and a full stack with Postgres. The image
+(`ghcr.io/angelia-dev/angelia`) is public on the GitHub Container Registry.
 
 ## Development
 

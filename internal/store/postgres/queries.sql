@@ -73,10 +73,10 @@ UPDATE version SET yanked = $1, removed_at = $2 WHERE target_id = $3 AND raw = $
 SELECT * FROM version WHERE target_id = $1 ORDER BY first_seen_at, raw;
 
 -- name: CreateSink :exec
-INSERT INTO sink (id, kind, config_json, name, managed_by) VALUES ($1, $2, $3, $4, $5);
+INSERT INTO sink (id, kind, config_json, name, managed_by, labels_json) VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: UpdateSink :execrows
-UPDATE sink SET kind = $1, config_json = $2 WHERE id = $3;
+UPDATE sink SET kind = $1, config_json = $2, labels_json = $3 WHERE id = $4;
 
 -- name: ListSinksManagedBy :many
 SELECT * FROM sink WHERE managed_by = $1 ORDER BY name NULLS FIRST;
@@ -85,10 +85,10 @@ SELECT * FROM sink WHERE managed_by = $1 ORDER BY name NULLS FIRST;
 DELETE FROM sink WHERE id = $1;
 
 -- name: CreateSubscription :exec
-INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json) VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO subscription (id, filter_json, sink_id, template, name, managed_by, policy_json, labels_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: UpdateSubscription :execrows
-UPDATE subscription SET filter_json = $1, sink_id = $2, template = $3, policy_json = $4 WHERE id = $5;
+UPDATE subscription SET filter_json = $1, sink_id = $2, template = $3, policy_json = $4, labels_json = $5 WHERE id = $6;
 
 -- name: ListSubscriptionsManagedBy :many
 SELECT * FROM subscription WHERE managed_by = $1 ORDER BY name NULLS FIRST;
@@ -163,8 +163,9 @@ FROM json_populate_recordset(NULL::delivery, sqlc.arg(deliveries_json)::json) AS
 SELECT * FROM delivery WHERE event_id = $1 ORDER BY id;
 
 -- name: PruneBatchEnd :many
--- There is no index on event.created_at, so this scans by seq from after_seq
--- and stops at batch matches. That is fine for a periodic job, not for a hot path.
+-- It scans by seq from after_seq and stops at batch matches, or reads
+-- event_created_at_seq (migration 00024) when the planner prefers it. That is
+-- fine for a periodic job, not for a hot path.
 SELECT seq FROM event WHERE seq > sqlc.arg(after_seq) AND created_at < sqlc.arg(before) ORDER BY seq LIMIT sqlc.arg(batch);
 
 -- name: PruneDeliveries :execrows
@@ -600,6 +601,15 @@ WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 -- name: TouchUISession :exec
 UPDATE ui_session SET last_seen_at = greatest(last_seen_at, sqlc.arg(seen_at)::bigint)
 WHERE id = sqlc.arg(id);
+
+-- Deletes up to batch sessions that ended before the cutoff: expired, or
+-- revoked (story #307). The history prune calls it until fewer than batch go.
+-- name: PruneUISessions :execrows
+DELETE FROM ui_session WHERE id IN (
+  SELECT id FROM ui_session
+  WHERE expires_at < sqlc.arg(before)::bigint OR revoked_at < sqlc.arg(before)::bigint
+  ORDER BY id LIMIT sqlc.arg(batch)
+);
 
 -- A pin is written once: a second pin of the same login keeps the first.
 -- name: InsertUIIdentityPin :exec

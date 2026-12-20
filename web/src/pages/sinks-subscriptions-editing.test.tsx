@@ -25,7 +25,7 @@ const viewer = () => me({ role: 'viewer', scope: 'read' })
 
 describe('sinks', () => {
   const ciSink = (url = 'https://ci.example/hook') =>
-    sink('ci', { managed_by: 'api', url_redacted: false, config: { url, secret_ref: 'ci-signing' }, masked_fields: [] })
+    sink('ci', { managed_by: 'api', url_redacted: false, config: { url, secret_ref: 'ci-signing' }, labels: { team: 'ci' }, masked_fields: [] })
   const base = (who = admin()) => ({
     '/v1/me': who,
     '/v1/plugins': pluginsRoute,
@@ -52,7 +52,7 @@ describe('sinks', () => {
     expect(put.headers.get('X-Angelia-CSRF')).toBe('1')
     expect(put.headers.get('If-None-Match')).toBe('*')
     expect(api.calls.some((c) => c.method === 'GET' && c.url.pathname === '/v1/sinks/hook')).toBe(false)
-    expect(JSON.parse(put.body)).toEqual({ kind: 'webhook', config: { url: 'https://ci.example/hook', secret_ref: 'ci-signing' } })
+    expect(JSON.parse(put.body)).toEqual({ kind: 'webhook', config: { url: 'https://ci.example/hook', secret_ref: 'ci-signing' }, labels: {} })
     await vi.waitFor(() => expect(api.count('/v1/sinks')).toBeGreaterThan(before))
   })
 
@@ -119,9 +119,11 @@ describe('sinks', () => {
     await vi.waitFor(() => expect(api.calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = api.calls.find((c) => c.method === 'PUT')!
     expect(put.headers.get('If-Match')).toBe('"s1"')
+    // the owner labels are carried over, so a UI edit keeps the sink in its apply --prune scope
     expect(JSON.parse(put.body)).toEqual({
       kind: 'webhook',
       config: { url: 'https://ci.example/hook', secret_ref: 'ci-signing' },
+      labels: { team: 'ci' },
     })
   })
 
@@ -264,6 +266,7 @@ describe('subscriptions', () => {
       filter: { source: ['pypi'], labels: {}, bump: ['minor'], package: 'req*', type: ['release.published'] },
       policy: { prerelease: 'none', cooldown: '0' },
       template: 'hello',
+      labels: {},
     })
   })
 

@@ -20,7 +20,7 @@ func write(t *testing.T, dir, name, content string) string {
 func TestReadFileDirectoryStdin(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "10-sinks.yaml", "version: 1\nsinks:\n  - {name: s, kind: webhook}\n")
-	write(t, dir, "20-subs.yml", "version: 1\nsubscriptions:\n  - {name: sub, sink: s, filter: {labels: {team: p}}}\n")
+	write(t, dir, "20-subs.yml", "version: 1\nsubscriptions:\n  - {name: sub, sink: s, labels: {owner: o}, filter: {labels: {team: p}}}\n")
 	write(t, dir, "30-watch.json", `{"version": 1, "watches": [{"name": "w", "source": "pypi", "labels": {"team": "p"}}]}`)
 	write(t, dir, "README.md", "not read")
 	other := write(t, t.TempDir(), "x.yaml", "version: 1\nwatches:\n  - {name: x}\n")
@@ -38,7 +38,8 @@ func TestReadFileDirectoryStdin(t *testing.T) {
 		t.Errorf("objects %s", got)
 	}
 	sub := set.Objects[Subscription][0]
-	if sub.Sink != "s" || sub.Labels["team"] != "p" || !strings.HasSuffix(sub.Origin, "20-subs.yml: subscriptions[0]") {
+	// the owner labels, never filter.labels
+	if sub.Sink != "s" || sub.Labels["owner"] != "o" || len(sub.Labels) != 1 || !strings.HasSuffix(sub.Origin, "20-subs.yml: subscriptions[0]") {
 		t.Errorf("subscription %+v", sub)
 	}
 	w := set.Objects[Watch][0]
@@ -75,8 +76,8 @@ func TestReadErrors(t *testing.T) {
 		{"structure", []string{f("version: 1\nkind: Watch\nsinks: {}\nwatches:\n  - x\n  - {name: Bad}\n  - {source: pypi}\n")}, "", []string{
 			"kind: unknown key", "sinks: must be a list", "watches[0]: must be an object", "watches[1]: name: required", "watches[2]: name: required",
 		}},
-		{"labels", []string{f("version: 1\nwatches:\n  - {name: a, labels: {tier: 1, team: p}}\n  - {name: b, labels: [x]}\nsubscriptions:\n  - {name: s, sink: k, filter: {labels: {on: true}}}\n")}, "", []string{
-			"watches[0].labels.tier: must be a string", "watches[1].labels: must be a mapping", "subscriptions[0].filter.labels.on: must be a string",
+		{"labels", []string{f("version: 1\nwatches:\n  - {name: a, labels: {tier: 1, team: p}}\n  - {name: b, labels: [x]}\nsinks:\n  - {name: k, labels: {n: 2}}\nsubscriptions:\n  - {name: s, sink: k, labels: {on: true}}\n")}, "", []string{
+			"watches[0].labels.tier: must be a string", "watches[1].labels: must be a mapping", "sinks[0].labels.n: must be a string", "subscriptions[0].labels.on: must be a string",
 		}},
 		{"duplicate across files", []string{dup}, "", []string{`b.yaml: watches[0]: name: duplicate watch "w" (also at ` + filepath.Join(dup, "a.yaml") + ": watches[0])"}},
 		{"empty directory", []string{t.TempDir()}, "", []string{"no .yaml, .yml or .json file"}},
@@ -126,45 +127,98 @@ func setOf(t *testing.T, doc string) *Set {
 }
 
 func TestScopeOfFiles(t *testing.T) {
-	set := setOf(t, "version: 1\nwatches:\n  - {name: a, labels: {team: p}}\n  - {name: b, labels: {team: q}}\n  - {name: c}\n")
+	set := setOf(t, "version: 1\nsinks:\n  - {name: k, labels: {team: p}}\n  - {name: k2}\n  - {name: k3, labels: {team: q}}\n"+
+		"watches:\n  - {name: a, labels: {team: p}}\n  - {name: b, labels: {team: q}}\n  - {name: c}\n"+
+		"subscriptions:\n  - {name: s, sink: k, filter: {labels: {team: p}}}\n  - {name: s2, sink: k}\n")
 	sel := Selector{"team": "p"}
-	if n := set.WatchesInScope(sel); n != 1 {
-		t.Errorf("WatchesInScope = %d", n)
+	if set.InScope(Sink, sel) != 1 || set.InScope(Watch, sel) != 1 || set.InScope(Subscription, sel) != 0 {
+		t.Errorf("InScope = %d %d %d, want 1 1 0", set.InScope(Sink, sel), set.InScope(Watch, sel), set.InScope(Subscription, sel))
 	}
 	w := set.OutOfScope(sel)
-	if len(w) != 2 || !strings.Contains(w[0], `watch "b": its labels lack team=p`) || !strings.Contains(w[1], `"c"`) {
-		t.Errorf("OutOfScope = %q", w)
+	want := []string{
+		`sink "k3": its labels lack team=p`,
+		"1 sink without labels (k2): add labels: {team: p} to let --prune manage them",
+		`watch "b": its labels lack team=p`,
+		`watch "c": its labels lack team=p`,
+		"2 subscriptions without labels (s, s2): add labels: {team: p} to let --prune manage them",
+	}
+	if len(w) != len(want) {
+		t.Fatalf("OutOfScope = %q", w)
+	}
+	for i := range want {
+		if !strings.Contains(w[i], want[i]) {
+			t.Errorf("OutOfScope[%d] = %q, want %q", i, w[i], want[i])
+		}
+	}
+	if n := setOf(t, "version: 1\n").InScope(Watch, sel); n != 0 {
+		t.Errorf("InScope of an empty file = %d", n)
 	}
 }
 
-func TestPruneWatchesAndKept(t *testing.T) {
+// A file whose only object in the scope is a sink must not let --prune
+// delete the scope's watches: the guard holds per kind.
+func TestEmptyScopePerKind(t *testing.T) {
+	sel := Selector{"team": "p"}
+	set := setOf(t, "version: 1\nsinks:\n  - {name: k, labels: {team: p}}\n")
+	var plan [NumKinds][]string
+	plan[Sink] = []string{"old-sink"}
+	if got := EmptyScope(plan, set, sel); len(got) != 0 {
+		t.Errorf("sinks in the files and in the plan: %q", got)
+	}
+	plan[Watch] = []string{"w1", "w2"}
+	plan[Subscription] = []string{"s1"}
+	got := EmptyScope(plan, set, sel)
+	if len(got) != 2 || got[0] != "the files hold no watch with the labels team=p, but --prune would delete 2 watches w1, w2" ||
+		got[1] != "the files hold no subscription with the labels team=p, but --prune would delete 1 subscription s1" {
+		t.Errorf("EmptyScope = %q", got)
+	}
+	if got := EmptyScope([NumKinds][]string{}, setOf(t, "version: 1\n"), sel); len(got) != 0 {
+		t.Errorf("nothing to prune: %q", got)
+	}
+}
+
+func TestPruneAndKept(t *testing.T) {
 	p := map[string]any{"team": "p"}
+	q := map[string]any{"team": "q"}
 	watch := func(owner string, labels map[string]any) Resource {
 		return Resource{"managed_by": owner, "labels": labels}
 	}
-	sub := func(owner, sink string, labels map[string]any) Resource {
-		return Resource{"managed_by": owner, "sink": sink, "filter": map[string]any{"labels": labels}}
+	sub := func(owner, sink string, labels, filter map[string]any) Resource {
+		return Resource{"managed_by": owner, "sink": sink, "labels": labels, "filter": map[string]any{"labels": filter}}
 	}
-	sink := func(owner string) Resource { return Resource{"managed_by": owner} }
+	sink := func(owner string, labels map[string]any) Resource {
+		return Resource{"managed_by": owner, "labels": labels}
+	}
 	var cur Current
 	cur[Watch] = map[string]Resource{
-		"in-file": watch("api", p), "gone": watch("api", p), "other-team": watch("api", map[string]any{"team": "q"}),
+		"in-file": watch("api", p), "gone": watch("api", p), "other-team": watch("api", q),
 		"by-file": watch("file", p), "more-labels": watch("api", map[string]any{"team": "p", "x": "y"}), "no-labels": watch("api", nil),
 	}
-	// another team's subscription that listens to team p: never deleted
 	cur[Subscription] = map[string]Resource{
-		"in-file": sub("api", "moved-from", p), "listens-to-p": sub("api", "web-chat", p), "other": sub("api", "shared", map[string]any{"team": "q"}),
-		"by-file": sub("file", "file-sink", p),
+		"in-file": sub("api", "moved-from", p, p),
+		// owned by p: pruned, and its sink with it
+		"owned": sub("api", "owned-sink", p, nil),
+		// another team's subscription that listens to team p: never deleted
+		"listens-to-p": sub("api", "web-chat", q, p),
+		// legacy, no owner labels, listens to p: kept with a hint
+		"legacy": sub("api", "legacy-sink", nil, p),
+		// another team's subscription on a sink owned by p: the sink stays
+		"other-on-p-sink": sub("api", "p-shared", q, q),
+		"by-file":         sub("file", "file-sink", p, p),
 	}
 	cur[Sink] = map[string]Resource{
-		"moved-from": sink("api"), "web-chat": sink("api"), "shared": sink("api"), "unused": sink("api"), "file-sink": sink("file"),
-		"unused-by-file": sink("file"), "in-file": sink("api"),
+		"moved-from": sink("api", nil), "owned-sink": sink("api", p), "web-chat": sink("api", q), "legacy-sink": sink("api", nil),
+		"p-shared": sink("api", p), "p-idle": sink("api", p), "unused": sink("api", nil), "file-sink": sink("file", p),
+		"in-file": sink("api", p),
 	}
 	set := setOf(t, "version: 1\nsinks: [{name: in-file}]\nwatches: [{name: in-file}]\nsubscriptions: [{name: in-file, sink: in-file}]\n")
 	sel := Selector{"team": "p"}
 
-	if got := strings.Join(PruneWatches(cur, set, sel), ","); got != "gone,more-labels" {
-		t.Errorf("PruneWatches = %s", got)
+	plan := Prune(cur, set, sel)
+	for k, want := range map[int]string{Watch: "gone,more-labels", Subscription: "owned", Sink: "owned-sink,p-idle"} {
+		if got := strings.Join(plan[k], ","); got != want {
+			t.Errorf("Prune[%s] = %s, want %s", Kinds()[k].Name, got, want)
+		}
 	}
 	var got []string
 	for _, c := range Kept(cur, set, sel) {
@@ -173,11 +227,14 @@ func TestPruneWatchesAndKept(t *testing.T) {
 		}
 		got = append(got, c.Kind+"/"+c.Name)
 	}
-	// unused is idle but no subscription of the scope used it: another team's
-	if s := strings.Join(got, ","); s != "subscription/listens-to-p,sink/moved-from" {
+	// moved-from: in-file (in the scope) used it, nothing does now, but it
+	// has no owner labels; unused is idle but no subscription of the scope
+	// used it: another team's.
+	if s := strings.Join(got, ","); s != "subscription/legacy,sink/moved-from,sink/p-shared" {
 		t.Errorf("Kept = %s", s)
 	}
-	if !Prunable(cur[Watch]["gone"], sel) || Prunable(cur[Watch]["by-file"], sel) || Prunable(cur[Watch]["other-team"], sel) {
+	if !Prunable(cur[Watch]["gone"], sel) || Prunable(cur[Watch]["by-file"], sel) || Prunable(cur[Watch]["other-team"], sel) ||
+		Prunable(cur[Subscription]["listens-to-p"], sel) || !Prunable(cur[Sink]["p-idle"], sel) {
 		t.Error("Prunable")
 	}
 }

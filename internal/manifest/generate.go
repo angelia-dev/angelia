@@ -97,9 +97,12 @@ type (
 		Policy      map[string]any    `yaml:"policy,omitempty"`
 	}
 	subOut struct {
-		Name   string    `yaml:"name"`
-		Sink   string    `yaml:"sink"`
-		Filter filterOut `yaml:"filter"`
+		Name string `yaml:"name"`
+		Sink string `yaml:"sink"`
+		// Labels are the owner labels, so apply --prune -l covers the
+		// subscription; Filter.Labels select the events of the watches.
+		Labels map[string]string `yaml:"labels"`
+		Filter filterOut         `yaml:"filter"`
 	}
 	filterOut struct {
 		Labels map[string]string `yaml:"labels"`
@@ -269,7 +272,7 @@ func Generate(deps []Dependency, o Options) (*Output, error) {
 
 	doc := docOut{Version: watchfile.Version, Watches: watches}
 	if o.Subscribe != "" {
-		doc.Subscriptions = []subOut{{Name: o.Project + "-deps", Sink: o.Subscribe, Filter: filterOut{Labels: o.ownerLabels()}}}
+		doc.Subscriptions = []subOut{{Name: o.Project + "-deps", Sink: o.Subscribe, Labels: o.ownerLabels(), Filter: filterOut{Labels: o.ownerLabels()}}}
 	}
 	// Check with the built-in kind as the source: the client cannot know the
 	// instances; the server validates the instance name at apply.
