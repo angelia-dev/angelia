@@ -174,6 +174,29 @@ func truncateDurations(raw []byte, paths ...[]string) []byte {
 	return b
 }
 
+// dropEmptyConstraint removes "policy.constraint" when it is the empty
+// string: the specification's default, "any version" (WatchPolicy), which GET
+// returns and the UI sends back. The watch file refuses an empty constraint
+// ("omit the key"), so the API body omits it before the watch-file parser.
+// Whitespace or any other value is left for the parser to judge.
+func dropEmptyConstraint(raw []byte) []byte {
+	v, err := decodeJSON(raw)
+	if err != nil {
+		return raw
+	}
+	root, _ := v.(map[string]any)
+	policy, _ := root["policy"].(map[string]any)
+	if c, ok := policy["constraint"].(string); !ok || c != "" {
+		return raw
+	}
+	delete(policy, "constraint")
+	b, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
 // jsonEqual compares two JSON documents by value.
 func jsonEqual(a, b []byte) bool {
 	var x, y any

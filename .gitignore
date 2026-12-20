@@ -48,3 +48,7 @@ node_modules/
 
 # Compose quickstart: the bootstrap admin token (a credential), made with `angelia token generate` (see deploy/compose/README.md)
 deploy/compose/*/bootstrap-token
+
+# Playwright output of the UI end-to-end tests (web/e2e, make e2e)
+/web/test-results/
+/web/playwright-report/
