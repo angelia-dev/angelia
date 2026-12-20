@@ -1,12 +1,14 @@
 # Threat model
 
-> **Status: Draft — awaiting maintainer review ([#116](https://github.com/angelia-dev/angelia/issues/116)).**
-> Written by an agent from the ADRs, the docs and the code on `main` (commit `3403b95`, 2026-12-20). Every
+> **Status: Accepted by the maintainer on 2026-12-20 ([#116](https://github.com/angelia-dev/angelia/issues/116)).**
+> Written by an agent from the ADRs, the docs and the code on `main` (commit `d8edd09`, 2026-12-20), updated for backup/restore, history retention,
+> `GET /v1/version` and owner labels (#312–#316). Every
 > mitigation below links the ADR, doc or code that implements it; where none was found, the row says so and
-> points to an open issue or to a [proposed follow-up](#proposed-follow-ups). The maintainer owns the result.
+> points to an open issue or to a [proposed follow-up](#6-proposed-follow-ups). The maintainer owns the result.
 
 This is a STRIDE threat model of Angelia as built today: the single binary (`angelia serve` with the
-`api`, `scheduler`, `worker` and `dispatcher` roles), its store, its sources and sinks, the REST API, SSE,
+`api`, `scheduler`, `worker` and `dispatcher` roles; the housekeeping (retention) job runs in the `scheduler`
+role), its store, its sources and sinks, the REST API, SSE,
 MCP and the admin UI. It complements [architecture.md §8](architecture.md#8-security), which lists the
 security properties, and the per-feature threat tables of [ADR 0024 §8](adr/0024-secrets-encrypted-at-rest.md#8-threat-model),
 [ADR 0040](adr/0040-ssrf-guard-hostname-allowlist-and-redirects.md#threat-cases-and-the-tests-that-cover-them)
@@ -142,14 +144,14 @@ flowchart LR
 ## 4. STRIDE per component
 
 Columns: **Threat**, **Mitigation** (with its source), **Residual risk**, **Status**: *mitigated*, an open
-issue, or *follow-up N* (see [§6](#proposed-follow-ups)). S, T, R, I, D, E are Spoofing, Tampering,
+issue, or *follow-up N* (see [§6](#6-proposed-follow-ups)). S, T, R, I, D, E are Spoofing, Tampering,
 Repudiation, Information disclosure, Denial of service and Elevation of privilege.
 
 ### 4.1 Sources and registry fetches (TB1)
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
-| S | A network attacker impersonates a registry | TLS with system roots plus `http.ca_file`; no option disables verification (no `InsecureSkipVerify` in `internal/`, and the shoutrrr kind refuses `SkipTLSVerify`); `http://` only for hosts in `http.allow_http_hosts` ([configuration.md](configuration.md#outgoing-http-and-private-networks)) | a host the operator lists in `allow_http_hosts` is unauthenticated | mitigated |
+| S | A network attacker impersonates a registry | TLS with system roots plus `http.ca_file`; no option disables verification (no code sets `InsecureSkipVerify`; the shoutrrr kind refuses `SkipTLSVerify` and `InsecureSkipVerify`, `internal/sink/shoutrrr/services.go`); `http://` only for hosts in `http.allow_http_hosts` ([configuration.md](configuration.md#outgoing-http-and-private-networks)) | a host the operator lists in `allow_http_hosts` is unauthenticated | mitigated |
 | T | Downgrade of a fetch by an https→http redirect | refused for every chain built on `netguard.HTTPClient` ([ADR 0040 D109](adr/0040-ssrf-guard-hostname-allowlist-and-redirects.md)) | none known | mitigated |
 | T | A compromised registry or maintainer publishes a malicious release, and Angelia relays it faithfully | out of Angelia's control; events carry the upstream data as is; the policy engine's cooldown can delay delivery ([ADR 0012](adr/0012-policy-evaluation-order-and-cooldown.md)) | consumers that auto-deploy act on it; Angelia does not verify artifact signatures | out of scope (§5) |
 | T | Release notes hide instructions for agents or markup for chat sinks | `source.NewNotes` strips control characters and HTML comments, fails closed ([ADR 0036 D34](adr/0036-release-notes-on-source-version.md)); MCP tool descriptions say fields are data ([mcp.md](mcp.md#untrusted-data)) | other HTML and Markdown pass through; each consumer escapes for its medium; templates use `text/template`, not `html/template` | mitigated (documented residual) |
@@ -162,10 +164,11 @@ Repudiation, Information disclosure, Denial of service and Elevation of privileg
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
-| I | A copy of the database (backup, replica, stolen file) leaks credentials | secrets sealed with AES-256-GCM under a key kept outside the database; API tokens and session cookies stored as SHA-256 of 256-bit values ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto), [ADR 0030 T2](adr/0030-api-tokens.md), [ADR 0033 §5](adr/0033-admin-web-ui.md)) | sink configs (URLs, `*_env` names), events, identities in `ui_session` and `ui_identity_pin` are plaintext | mitigated |
-| I | Other local users read the SQLite file | none in Angelia: no code was found that sets or checks the mode of the database file; it depends on the umask and the state directory (systemd `StateDirectory`, the image's volume) | readable by other users on a shared host if the umask allows | follow-up 4 |
+| I | A copy of the database (backup, replica, stolen file) leaks credentials | secrets sealed with AES-256-GCM under a key kept outside the database; API tokens and session cookies stored as SHA-256 of 256-bit values ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto), [ADR 0030 T2](adr/0030-api-tokens.md), [ADR 0033 §5](adr/0033-admin-web-ui.md)); `angelia backup` writes a `0600` snapshot without the key, and the backup docs say to keep them apart ([operations/backup.md](operations/backup.md)) | sink configs (URLs, `*_env` names), events, identities in `ui_session` and `ui_identity_pin` are plaintext | mitigated |
+| I | Other local users read the SQLite file | none in Angelia: no code was found that sets or checks the mode of the database file; it depends on the umask and the state directory (systemd `StateDirectory`, the image's volume) | readable by other users on a shared host if the umask allows; backup snapshots are `0600`, and `angelia restore` keeps the old file's mode (`0600` when there is none) ([operations/backup.md](operations/backup.md)) | follow-up 4 |
 | T | Someone with database write access edits rows | AAD binds each ciphertext to its row id and name, so swapping or renaming fails ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto)) | they can roll a secret back, delete rows, point an **unbound** sink secret at their host, insert a token hash, or forge events and deliveries ([ADR 0024 §8](adr/0024-secrets-encrypted-at-rest.md#8-threat-model)) | accepted (database write = operator) |
 | T | A wiped or restored-empty database re-arms an old bootstrap token file | documented: revoke `bootstrap` or unmount the file ([ADR 0030 T4](adr/0030-api-tokens.md)) | an operator who forgets has a live admin credential on disk | mitigated (documented) |
+| E | Restoring an older snapshot brings back API tokens and UI sessions revoked since, and rolls deliveries back | restore needs `serve` stopped and `--force` ([operations/backup.md](operations/backup.md)) | revoked credentials become valid again; pending deliveries are re-sent (receivers dedupe on `webhook-id`, [webhooks.md](webhooks.md#replay-and-deduplication)) | follow-up 9 |
 | D | Loss of the secrets key | `serve` refuses to start with stored secrets and no key, never falls back to plaintext ([ADR 0024 §4](adr/0024-secrets-encrypted-at-rest.md#4-key-source)) | stored secrets are unrecoverable; the docs say to back up the key separately | accepted |
 
 ### 4.3 Secrets and the key (A1–A3)
@@ -176,6 +179,7 @@ Repudiation, Information disclosure, Denial of service and Elevation of privileg
 | I | The key file is readable by other users | `serve` refuses a key file readable by others or writable by group/others, checked on the opened file (`internal/secrets/keyfile_unix.go`) | not checked on Windows; group-readable is accepted with a warning | mitigated |
 | I | The key or tokens are read from the process environment | `os.Unsetenv` after reading `ANGELIA_SECRETS_KEY`; on Linux `serve` calls `prctl(PR_SET_DUMPABLE, 0)` so same-user processes cannot read `/proc/<pid>/environ` (`cmd/angelia/harden_linux.go`, `serve.go`); the key file is the documented default | anyone with root, `docker inspect` or the container runtime sees env secrets ([admin-ui.md](admin-ui.md#docker-compose)); macOS has no equivalent | accepted |
 | E | A `write` principal redirects a stored secret to their own host | adding or changing any `*_ref` needs `admin`; sinks need `admin`; host binding (`hosts`) limits where a bound secret goes ([ADR 0024 §2](adr/0024-secrets-encrypted-at-rest.md#2-who-may-reference-a-secret)); `*_env` names through the API must be in `api.allowed_env`, never `ANGELIA_*` ([configuration.md](configuration.md)) | an `admin` can send any unbound secret anywhere (admin is trusted) | mitigated |
+| E | An API `admin` (token or UI session) captures an instance environment token | `*_env` names through the API must be in `api.allowed_env`, never `ANGELIA_*`; a stored token (`token_ref`) set with `angelia secret set --host` is sent only to that host ([cli.md](cli.md)) | `token_env` has no host binding: an admin can create a `github-dispatch` sink with `api_base_url`, or a `gitlab-pipeline-trigger` sink with `base_url`, pointing at a public https host they control, and receive e.g. `GH_DISPATCH_TOKEN`. API admin therefore holds every credential in `api.allowed_env`. Prefer `token_ref` with `--host` | follow-up 8 |
 
 ### 4.4 Dispatcher and network sinks (TB2)
 
@@ -207,13 +211,14 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 |---|---|---|---|---|
 | S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md)) | — | mitigated |
 | S | Token leaked in logs, process lists or CI artefacts | the access log never logs headers, query strings or bodies, and redacts credential-like path segments ([configuration.md, REST API](configuration.md#rest-api)); recognisable `ang_` format and regex for scanners; revocable by id ([ADR 0030 T1](adr/0030-api-tokens.md)) | `--token` on a command line is visible in `ps` (documented); `ang_` is not yet registered with GitHub secret scanning ([ADR 0030](adr/0030-api-tokens.md)) | mitigated |
-| S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear | accepted (documented) |
+| S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear. Angelia sends no `Strict-Transport-Security` header; the reverse proxy or CDN must add it, or a first plain-http visit can be downgraded | accepted (documented) |
 | T | Lost update when two clients edit one object | conditional writes with `ETag`/`If-Match` ([admin-ui.md](admin-ui.md)) | — | mitigated |
-| R | A principal denies having changed something | `api audit` records with actor id and name for replays, secret writes, token creates and revokes, consumer changes; one access-log record per request ([configuration.md, REST API](configuration.md#rest-api), [ADR 0030 T12](adr/0030-api-tokens.md)) | audit records live only in the process log: not stored, not tamper-evident, and not written for every watch, sink or subscription change | follow-up 5 |
-| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)) | `/metrics` on the public listen address reveals counts, source kinds and limiter host entries to anyone | follow-up 1 |
+| R | A principal denies having changed something | `api audit` records with actor id and name for replays, secret writes, token creates and revokes, consumer changes; one access-log record per request ([configuration.md, REST API](configuration.md#rest-api), [ADR 0030 T12](adr/0030-api-tokens.md)) | audit records live only in the process log: not stored, not tamper-evident, and not written for every watch, sink or subscription change; `history.retention` (90 days by default) deletes events and finished deliveries hourly, and ended UI sessions after 7 days, so delivery history is not a long-term record ([configuration.md, Retention](configuration.md#retention)) | follow-up 5 |
+| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; [operations/metrics.md](operations/metrics.md) says not to publish it and to restrict it at the proxy | `/metrics` on the public listen address reveals counts, source kinds and limiter host entries to anyone; `angelia_build_info{version}` and the Go collector's `go_info` (Go version) let anyone fingerprint the build | follow-up 1 |
+| I | Build fingerprinting by a `read` principal | `GET /v1/version` needs `read` and returns version, commit, build time and Go version, nothing about config or host (`internal/api/version.go`) | lets a read token match the instance to known CVEs | accepted |
 | I | Watch names, coordinates and labels exposed to a `read` principal | by design: `read` sees the configuration except secret values; sinks mask `x-angelia-secret` values ([ADR 0024 §7](adr/0024-secrets-encrypted-at-rest.md#7-write-only-everywhere)) | — | mitigated |
 | D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read | no per-client throttling and no cap on concurrent token lookups: each well-formed guess costs one store read (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)); needs a trusted-proxy setting first | follow-up 2 |
-| E | A token used beyond its scope | per-operation scope from the embedded OpenAPI document, tested over every route (`TestScopesFromSpec`, `TestAuthEveryRoute`, [ADR 0030 T5](adr/0030-api-tokens.md)); `admin` gates for sinks, `*_ref`, generic watches and tokens | — | mitigated |
+| E | A token used beyond its scope | per-operation scope from the embedded OpenAPI document, tested over every route (`TestScopesFromSpec`, `TestAuthEveryRoute`, [ADR 0030 T5](adr/0030-api-tokens.md)); `admin` gates for sinks, `*_ref`, generic watches and tokens | Owner labels on sinks and subscriptions are a convention for `apply --prune`, not access control. A `write` principal can relabel a subscription into or out of a prune scope; prune refuses an empty scope per kind without `--prune-allow-empty` ([cli.md](cli.md)) | mitigated |
 | E | Revoked token keeps working | no cache: the next request fails; an open SSE stream re-checks within 60 s ([ADR 0030 T6](adr/0030-api-tokens.md), `internal/api/stream.go`) | up to 60 s on an open stream | mitigated |
 | E | An agent with a token mints more tokens or is steered by injected text | no MCP tool manages tokens ([ADR 0030 T5](adr/0030-api-tokens.md)); MCP calls go through the same REST scope checks; docs advise a `read` token ([mcp.md](mcp.md#untrusted-data)) | prompt injection from release data is the agent host's problem | mitigated (documented) |
 | S | A web page drives `/mcp` from a browser (DNS rebinding) | `/mcp` never accepts the session cookie; cross-origin `Origin` gets `403`; the SDK's loopback `Host` check ([mcp.md](mcp.md#streamable-http-mcp), [ADR 0033 §6](adr/0033-admin-web-ui.md)) | — | mitigated |
@@ -226,7 +231,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | S | Session fixation | a sign-in issues a new random session and revokes the one the browser held (`internal/webauth/handler.go`) | — | mitigated |
 | T | Cross-site request forgery | unsafe methods with a cookie need `Origin` equal to `public_url` and `X-Angelia-CSRF: 1` (`internal/api/auth.go` `CSRFOK`, [ADR 0033 §6](adr/0033-admin-web-ui.md)); `Authorization` requests ignore the cookie | relies on `public_url` being exactly the origin users open | mitigated |
 | T | Cross-site scripting through release data | React escaping, no `dangerouslySetInnerHTML` in `web/src`; CSP `default-src 'self'`, `frame-ancestors 'none'`, `base-uri 'none'` (`internal/webui/webui.go`); template previews shown as plain text ([admin-ui.md](admin-ui.md)) | — | mitigated |
-| E | A removed user keeps access | `ui.access` is applied on every request, after a restart ([admin-ui.md](admin-ui.md#who-can-sign-in-uiaccess)); `serve` warns about tokens whose creator `ui.access` no longer lists ([ADR 0034 §4](adr/0034-generic-oidc-sign-in.md)) | until the restart, open sessions keep the old list; tokens created by a removed user stay valid until revoked | accepted |
+| E | A removed user keeps access | `ui.access` is read at start; after a restart it is checked on every request, so open sessions of a removed user stop working ([admin-ui.md](admin-ui.md#who-can-sign-in-uiaccess)); `serve` warns about tokens whose creator `ui.access` no longer lists ([ADR 0034 §4](adr/0034-generic-oidc-sign-in.md)) | until the restart, open sessions keep the old list; tokens created by a removed user stay valid until revoked | accepted |
 
 ### 4.8 Identity providers (TB6)
 
@@ -253,6 +258,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | T | Tampered binaries or image | keyless cosign signatures, SBOMs, SLSA provenance; tags protected; drafts published by hand ([operations/release.md](operations/release.md)) | users must verify; the docs give the commands | mitigated |
 | T | Compromised dependency or action | actions pinned by SHA, Renovate with a 14-day minimum release age, `govulncheck` and CodeQL in CI, read-only default workflow permissions (`.github/workflows/ci.yml`, `renovate.json`) | a malicious release older than 14 days | mitigated |
 | E | A sensitive change merges without the maintainer | Graft routes `sensitive_paths` to a human ([graft.yaml](../graft.yaml)) | `internal/api/auth/**` matches nothing (auth is `internal/api/auth.go` and `internal/apitoken/`); `internal/webauth/**` and `internal/sink/exec/**` are not listed | follow-up 3 |
+| S | A test identity provider is used in production | `internal/e2e/fakeidp` is a test-only OIDC provider that approves anyone; `./cmd/angelia` does not import it | never point a real instance at it | accepted |
 | — | OpenSSF practices | Scorecard workflow ([operations/release.md](operations/release.md#openssf-scorecard)) | Best Practices badge not done | [#231](https://github.com/angelia-dev/angelia/issues/231) |
 
 ## 5. Out of scope
@@ -282,7 +288,7 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
    left open in [ADR 0030 T11](adr/0030-api-tokens.md) (question 7).
 3. **Fix `graft.yaml` sensitive paths.** Replace `internal/api/auth/**` (matches nothing) with
    `internal/api/auth.go` and `internal/apitoken/**`, and add `internal/webauth/**` and
-   `internal/sink/exec/**` (ADR 0042 open question). Needs the maintainer: AGENTS.md forbids agents to edit
+   `internal/sink/exec/**` (ADR 0042 open question) and `internal/webui/**`. Needs the maintainer: AGENTS.md forbids agents to edit
    `graft.yaml` unless an issue asks.
 4. **Database file mode.** Create the SQLite file `0600` (and its `-wal`/`-shm`), or warn at start when it is
    readable by others, and document the expected mode beside the key-file rules.
@@ -290,5 +296,10 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
    or go to a store table; and extend them to watch, sink and subscription writes and adoptions.
 6. **Limit watch creation.** A per-instance (or per-token) cap on watches, or a minimum interval enforced for
    API-created watches, so a `write` token cannot multiply outgoing fetches.
-7. **Accept the Proposed ADRs this model relies on**: 0005, 0011, 0016, 0038, 0039 and 0041 are still
-   *Proposed*.
+7. **Accept the Proposed ADRs this model relies on**: 0009, 0011, 0012, 0016, 0019, 0036, 0037 and 0039
+   (cited here), and 0005, 0038 and 0041 are still *Proposed*.
+8. **Bind API-referenced env tokens to hosts.** Give each `api.allowed_env` entry a host list (or refuse
+   `token_env` through the API when the sink's base URL is not the default), so an env token gets the same
+   host binding as `token_ref`. This changes the config format, so it needs the maintainer.
+9. **Revoked credentials after a restore.** After `angelia restore`, warn about (or re-revoke) tokens and
+   sessions, and document revoking all tokens and sessions after a restore.
