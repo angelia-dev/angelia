@@ -8,6 +8,9 @@
     "secret_env": "CI_WEBHOOK_SECRET",
     "timeout": "10s"
   },
+  "labels": {
+    "team": "ci"
+  },
   "url_redacted": false,
   "masked_fields": []
 }

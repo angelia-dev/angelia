@@ -33,10 +33,10 @@ FUZZ_TARGETS := \
 	./internal/version/schemes:FuzzFallbackParse \
 	./internal/version/schemes:FuzzFallbackTransitive
 
-.PHONY: help web build test fuzz lint lint-tools vuln generate bench-ordering bench-ordering-snapshot bench-scale bench-idle bench-github bench-github-repos bench-crash clean
+.PHONY: help web build e2e test fuzz lint lint-tools vuln generate bench-ordering bench-ordering-snapshot bench-scale bench-idle bench-github bench-github-repos bench-crash clean
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # The UI is built into internal/webui/dist/app (git-ignored; the committed
 # placeholder next to it is untouched, so the tree stays clean). See
@@ -46,6 +46,12 @@ web: ## Build the admin UI (web/) into internal/webui/dist/app
 
 build: ## Build bin/angelia (CGO disabled, version info injected)
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/angelia
+
+# Builds the UI and bin/angelia-e2e, starts them with the test-only OIDC provider
+# (internal/e2e/fakeidp) on 127.0.0.1 and runs Playwright. Needs Node 22 and a
+# Chromium for Playwright (cd web && npx playwright install chromium). See web/e2e/run.sh.
+e2e: ## Run the admin UI end-to-end tests (Playwright) against a local angelia
+	web/e2e/run.sh
 
 test: ## Run unit tests with the race detector (and the benchprof hook's)
 	go test -race ./...

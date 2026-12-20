@@ -301,7 +301,7 @@ func TestIntervalExcludeSubscribe(t *testing.T) {
 	if strings.Contains(g, "flask") || !strings.Contains(g, "interval: 90m\n") {
 		t.Errorf("interval/exclude:\n%s", g)
 	}
-	want := "subscriptions:\n  - name: api-deps\n    sink: ci\n    filter:\n      labels:\n        project: api\n"
+	want := "subscriptions:\n  - name: api-deps\n    sink: ci\n    labels:\n      project: api\n    filter:\n      labels:\n        project: api\n"
 	if !strings.HasSuffix(g, want) {
 		t.Errorf("subscription: want suffix\n%s\ngot\n%s", want, g)
 	}

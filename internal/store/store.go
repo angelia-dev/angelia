@@ -39,6 +39,11 @@ const (
 	MaxPruneBatch     = 5000
 )
 
+// UISessionRetention is how long an admin UI session row is kept after it
+// ended (expired or was revoked), so the session list and the audit trail can
+// still name it (story #307). PruneHistory deletes older ones.
+const UISessionRetention = 7 * 24 * time.Hour
+
 // Tx is the unit of work of one check: it reads the known set and the
 // target's watches, and writes together the known set, the watches' baseline
 // flag, the events and deliveries (transactional outbox, ADR 0004) and the
@@ -143,8 +148,14 @@ type Store interface {
 	// of its deliveries is pending or in flight, and so are its deliveries.
 	// Delivered and dead deliveries follow their event's age, not the time they
 	// finished (see the sqlite engine's PruneHistory). Config rows are never
-	// touched. Callers pass before = now - retention.
-	PruneHistory(ctx context.Context, before time.Time, batch int) (PruneResult, error)
+	// touched. Callers pass before = now - retention; a zero before deletes
+	// no event nor delivery (history.retention: 0).
+	//
+	// It then deletes the admin UI sessions that ended before sessionsBefore,
+	// expired or revoked, at most batch rows per statement (story #307).
+	// Callers pass sessionsBefore = now - UISessionRetention; a zero
+	// sessionsBefore deletes no session.
+	PruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int) (PruneResult, error)
 	// HighestPrunedSeq returns the greatest Seq of an event that was ever
 	// deleted, 0 when none was. A pull cursor below it points into pruned
 	// events (spec docs/api.md decision 12: 410 cursor-expired). Events with a
@@ -301,11 +312,11 @@ type ConfigTx interface {
 	// changes. ErrNotFound for an unknown target.
 	RecomputeTargetInterval(ctx context.Context, targetID string, now time.Time) (time.Duration, bool, error)
 	CreateSink(ctx context.Context, s Sink) error
-	// UpdateSink stores Kind and ConfigEncrypted (the sink config JSON).
+	// UpdateSink stores Kind, ConfigEncrypted (the sink config JSON) and Labels.
 	UpdateSink(ctx context.Context, s Sink) error
 	DeleteSink(ctx context.Context, id string) error
 	CreateSubscription(ctx context.Context, s Subscription) error
-	// UpdateSubscription stores Filter, Policy, SinkID and Template. An empty
+	// UpdateSubscription stores Filter, Policy, SinkID, Template and Labels. An empty
 	// Policy resets the stored policy to "{}".
 	UpdateSubscription(ctx context.Context, s Subscription) error
 	DeleteSubscription(ctx context.Context, id string) error
@@ -349,6 +360,7 @@ func TargetLeaseName(targetID string) string { return "target:" + targetID }
 type PruneResult struct {
 	Events     int64
 	Deliveries int64
+	UISessions int64
 }
 
 // Target is one upstream object, shared by every watch on it.
@@ -468,6 +480,9 @@ type Sink struct {
 	ConfigEncrypted []byte
 	Name            string // see Watch.Name
 	ManagedBy       string
+	// Labels are the owner labels (spec docs/api.md item 63): who manages
+	// the sink, for apply --prune -l. They select no events.
+	Labels map[string]string
 }
 
 // Subscription routes matching events to a sink.
@@ -481,6 +496,9 @@ type Subscription struct {
 	Policy    json.RawMessage
 	Name      string // see Watch.Name
 	ManagedBy string
+	// Labels are the owner labels (see Sink.Labels). They are not
+	// Filter's labels, which select events by the labels of their watch.
+	Labels map[string]string
 }
 
 // Delivery is the per-subscription delivery state of one event.

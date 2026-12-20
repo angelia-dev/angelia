@@ -28,6 +28,9 @@ when an admin revokes it.
 | Plugins | The installed plugins. |
 | Admin | API tokens, sessions (the current one marked) and the `ui.access` list (admins only). |
 
+The footer of every page shows the instance's version (`GET /v1/version`, any role); hover it for the
+commit, the build time and the Go version.
+
 Saving a watch, a sink or a subscription is conditional: an edit sends the `ETag` it read (`If-Match`) and a
 create sends `If-None-Match: *`. If someone else saved first, or the name is taken, nothing is overwritten and
 the form keeps your input. A template preview renders on the server's built-in sample event; its output is
@@ -209,9 +212,8 @@ services:
 
 The `ui` keys are in `angelia.yaml`, which is already mounted. Give it `public_url` and the `ui` section of
 [examples/admin-ui.yaml](../examples/admin-ui.yaml). The secret is in the container's environment, so
-`docker inspect` shows it to anyone who can run it. The compose files pin `0.2.0`, which has no admin UI and rejects the `ui:` key. The UI needs the first
-release that includes it, which is not released yet. See
-[deploy/compose/README.md](../deploy/compose/README.md) for the tag.
+`docker inspect` shows it to anyone who can run it. The UI needs `0.3.0` or newer, the tag the compose files pin; `0.2.0` has no admin UI and rejects
+the `ui:` key. See [deploy/compose/README.md](../deploy/compose/README.md) for the tag.
 
 ### Coolify
 
@@ -237,6 +239,20 @@ These steps describe the general flow. Coolify's labels can change between versi
 6. **Forwarded headers.** At this version Angelia does not read `X-Forwarded-Proto` or any other forwarded
    header. The `Secure` flag of the cookie comes from the scheme of `public_url`, not from the request. So the
    scheme of `public_url` must be `https`, and the proxy's scheme does not change anything.
+
+## End-to-end tests (developers)
+
+`make e2e` tests the UI in a real browser against a real `angelia serve` ([web/e2e/](../web/e2e/run.sh)). It
+builds the UI and `bin/angelia-e2e` with the UI embedded, starts a test-only OpenID Connect provider
+(`internal/e2e/fakeidp`, never part of the release binary) and Angelia on `127.0.0.1` with a temporary SQLite
+database, then runs Playwright: sign in through the provider, the overview, the events list, create and delete
+a watch, sign out. Only the `api` role runs, so no registry is contacted. About 25 seconds after the first build.
+
+- Needs Go, Node 22 and a Chromium for Playwright: once, `cd web && npm ci && npx playwright install chromium`.
+- `E2E_SKIP_BUILD=1 web/e2e/run.sh` reuses the binaries of the last run; extra arguments go to `playwright test`
+  (for example `--headed`). `E2E_ANGELIA_PORT` and `E2E_IDP_PORT` change the ports (default 18080 and 18081).
+- On failure the script prints both servers' logs. CI runs the same job (`e2e`) on pull requests that touch
+  `web/`, `internal/webui/`, `internal/webauth/`, `internal/api/` or `internal/e2e/`.
 
 ## Related
 

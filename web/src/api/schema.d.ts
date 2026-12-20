@@ -832,6 +832,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the instance's build version
+         * @description The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+         *     that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+         *     the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+         *     and an operator can check which release runs without shell access. Says nothing about the
+         *     instance's configuration or host.
+         */
+        get: operations["getVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions": {
         parameters: {
             query?: never;
@@ -1336,6 +1360,28 @@ export interface components {
             session_id: components["schemas"]["Ulid"] | null;
         };
         /**
+         * @description The build of the instance, from `GET /v1/version`. `commit` and `built_at` are `null` when the
+         *     build did not record them (for example `go build` without the release flags).
+         */
+        ServerVersion: {
+            /**
+             * @description The release version, SemVer without a leading `v` (`0.3.0`, `0.3.0-rc.4`), or `dev` for a build that is not a release.
+             * @example 0.3.0
+             * @example 0.3.0-rc.4
+             * @example dev
+             */
+            version: string;
+            /** @description The git commit the binary was built from (a full or short SHA-1 or SHA-256 hex digest), or `null`. */
+            commit: string | null;
+            /** @description When the binary was built (RFC 3339, UTC), or `null`. */
+            built_at: string | null;
+            /**
+             * @description The Go toolchain the binary was built with, as `runtime.Version()` reports it (`go1.24.4`).
+             * @example go1.24.4
+             */
+            go_version: string;
+        };
+        /**
          * @description A browser session of the admin UI as the server returns it: metadata only, never the cookie
          *     or its hash.
          */
@@ -1398,6 +1444,11 @@ export interface components {
             /** @description A registered sink kind (`GET /v1/plugins?interface=sink`). */
             kind: components["schemas"]["Kind"];
             config: components["schemas"]["SinkConfig"];
+            /**
+             * @description Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /**
          * @description A sink as the server returns it, with every default filled in. Below the `admin` scope,
@@ -1413,6 +1464,11 @@ export interface components {
             /** @description A registered sink kind (`GET /v1/plugins?interface=sink`). */
             kind: components["schemas"]["Kind"];
             config: components["schemas"]["SinkConfig"];
+            /**
+             * @description Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
             /** @description Whether the URLs in `config` were cut to `scheme://host` because the token's scope is below `admin`. */
             url_redacted: boolean;
             /** @description The `config` keys replaced by `[REDACTED]` because the kind marks them secret, sorted. */
@@ -1514,6 +1570,11 @@ export interface components {
              * @default
              */
             template: string;
+            /**
+             * @description Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /** @description A subscription as the server returns it, with every default filled in. */
         Subscription: {
@@ -1530,6 +1591,11 @@ export interface components {
              * @default
              */
             template: string;
+            /**
+             * @description Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+             * @default {}
+             */
+            labels: components["schemas"]["Labels"];
         };
         /** @description All given keys must match. An empty filter matches every `release.published` event. */
         SubscriptionFilter: {
@@ -1539,7 +1605,7 @@ export interface components {
              */
             source: components["schemas"]["Kind"][];
             /**
-             * @description The event's watch must carry all of these labels with equal values.
+             * @description The event's watch must carry all of these labels with equal values. Not the subscription's own `labels`, which only say who owns it.
              * @default {}
              */
             labels: components["schemas"]["Labels"];
@@ -2600,7 +2666,7 @@ export interface components {
          */
         SourceFilter: components["schemas"]["Kind"][];
         /**
-         * @description Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+         * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
          * @example [
          *       "team=platform"
          *     ]
@@ -2658,7 +2724,7 @@ export interface operations {
                  */
                 source?: components["parameters"]["SourceFilter"];
                 /**
-                 * @description Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
                  * @example [
                  *       "team=platform"
                  *     ]
@@ -3285,6 +3351,13 @@ export interface operations {
                  */
                 cursor?: components["parameters"]["Cursor"];
                 /**
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+                 * @example [
+                 *       "team=platform"
+                 *     ]
+                 */
+                label?: components["parameters"]["LabelFilter"];
+                /**
                  * @description Only sinks of these kinds.
                  * @example [
                  *       "webhook"
@@ -3638,6 +3711,13 @@ export interface operations {
                  * @example eyJuIjoicmVxdWVzdHMifQ
                  */
                 cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+                 * @example [
+                 *       "team=platform"
+                 *     ]
+                 */
+                label?: components["parameters"]["LabelFilter"];
                 /**
                  * @description Only subscriptions that deliver to this sink (by name).
                  * @example ci-webhook
@@ -4246,6 +4326,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The instance's build. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerVersion"];
                 };
             };
             401: components["responses"]["Unauthorized"];

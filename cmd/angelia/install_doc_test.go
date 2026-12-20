@@ -158,6 +158,7 @@ func TestTokenGenerateDocsUseThePinnedTag(t *testing.T) {
 	if m == nil {
 		t.Fatal("sqlite/compose.yaml pins no tag")
 	}
+	tag, _, _ := strings.Cut(m[1], "@") // a pin may carry its digest: 0.3.0@sha256:...
 	use := regexp.MustCompile(`ghcr\.io/angelia-dev/angelia:(\S+) token generate`)
 	seen := 0
 	for _, f := range []string{"README.md", "docs/install.md", "deploy/compose/README.md"} {
@@ -167,8 +168,8 @@ func TestTokenGenerateDocsUseThePinnedTag(t *testing.T) {
 		}
 		for _, u := range use.FindAllStringSubmatch(string(doc), -1) {
 			seen++
-			if u[1] != m[1] {
-				t.Errorf("%s runs token generate with tag %s, compose pins %s", f, u[1], m[1])
+			if u[1] != tag {
+				t.Errorf("%s runs token generate with tag %s, compose pins %s", f, u[1], tag)
 			}
 		}
 	}

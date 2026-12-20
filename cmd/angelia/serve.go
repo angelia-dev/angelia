@@ -120,6 +120,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		m = metrics.New(log)
 	}
 	built := map[string]supervisor.Role{}
+	var extra []supervisor.Role // run next to the selected roles: the retention job
 	if want["api"] || want["scheduler"] || want["dispatcher"] {
 		sources, err := watchSources(cfg)
 		if err != nil {
@@ -165,6 +166,9 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		if p.dispatcher != nil {
 			built["dispatcher"] = p.dispatcher
 		}
+		if p.housekeeping != nil {
+			extra = append(extra, p.housekeeping)
+		}
 	}
 	// The worker role has no work of its own yet: the scheduler checks
 	// targets on its own worker pool (architecture.md §3.2).
@@ -177,6 +181,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("--roles: %w", err)
 	}
+	roles = append(roles, extra...)
 	if m != nil {
 		roles = append(roles, m.Role())
 	}

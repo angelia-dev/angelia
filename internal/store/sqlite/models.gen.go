@@ -102,6 +102,7 @@ type Sink struct {
 	ConfigJson []byte
 	Name       sql.NullString
 	ManagedBy  string
+	LabelsJson string
 }
 
 type Subscription struct {
@@ -112,6 +113,7 @@ type Subscription struct {
 	Name       sql.NullString
 	ManagedBy  string
 	PolicyJson string
+	LabelsJson string
 }
 
 type SubscriptionGeneration struct {

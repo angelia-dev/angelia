@@ -161,7 +161,7 @@ jobs:
     steps:
       - uses: actions/dependency-review-action@3c4e3dcb1aa7874d2c16be7d79418e9b7efd6261 # v4.8.2
 
-  # Path filter for bench/plugins/** and for the quickstart check. A job-level filter (not `on.paths`) so the
+  # Path filter for bench/plugins/**, for the quickstart check and for the UI end-to-end tests. A job-level filter (not `on.paths`) so the
   # workflow always runs and CI OK always reports. No third-party action: it
   # diffs the commit range itself. When the range cannot be determined (new
   # branch, force push) it errs on the side of running the check.
@@ -172,12 +172,13 @@ jobs:
     outputs:
       plugins: ${{ steps.filter.outputs.plugins }}
       quickstart: ${{ steps.filter.outputs.quickstart }}
+      e2e: ${{ steps.filter.outputs.e2e }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Detect changes under bench/plugins/, to the quickstart inputs or to this workflow
+      - name: Detect changes under bench/plugins/, to the quickstart or UI e2e inputs or to this workflow
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -194,9 +195,10 @@ jobs:
             range="$PUSH_BEFORE..$PUSH_AFTER"
           fi
           if ! files="$(git diff --name-only "$range" --)"; then
-            echo "cannot diff $range; running the plugin and quickstart checks"
+            echo "cannot diff $range; running the plugin, quickstart and UI e2e checks"
             echo "plugins=true" >> "$GITHUB_OUTPUT"
             echo "quickstart=true" >> "$GITHUB_OUTPUT"
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # A change to this workflow also runs the check, so edits to the
@@ -212,6 +214,13 @@ jobs:
             echo "quickstart=true" >> "$GITHUB_OUTPUT"
           else
             echo "quickstart=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The UI end-to-end tests follow the UI, what serves it and signs in to it,
+          # the REST API it calls and the test-only identity provider.
+          if grep -qE '^(web/|internal/webui/|internal/webauth/|internal/api/|internal/e2e/|\.github/workflows/ci\.yml$)' <<<"$files"; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
           fi
 
   # The committed .wasm plugins of benchmark 4 must match a fresh build byte for
@@ -291,14 +300,48 @@ jobs:
       - name: Build
         run: npm run build
 
+  # Issue #308: the admin UI end to end. web/e2e/run.sh builds the UI and angelia,
+  # starts them with the test-only OIDC provider (internal/e2e/fakeidp) on
+  # 127.0.0.1 and runs Playwright: sign in, overview, events, create and delete
+  # a watch, sign out. Only the api role runs, so no registry is contacted.
+  e2e:
+    name: e2e
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        working-directory: web
+        run: npm ci --ignore-scripts
+      # The version pinned in web/package.json; --with-deps adds the system libraries.
+      - name: Install Chromium for Playwright
+        working-directory: web
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Build, start and run Playwright
+        run: make e2e
+
   # Single required check. Fails unless every job above succeeded; the only
   # allowed skips are dependency-review on push events, where it does not run,
-  # wasm-repro when the changes job found nothing under bench/plugins/, and quickstart
-  # when it found nothing that goes into the image or the compose example.
+  # wasm-repro when the changes job found nothing under bench/plugins/, quickstart
+  # when it found nothing that goes into the image or the compose example, and e2e
+  # when it found nothing that the UI end-to-end tests cover.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [build, lint, test, bench-ordering, govulncheck, codeql, dependency-review, changes, wasm-repro, quickstart, web]
+    needs: [build, lint, test, bench-ordering, govulncheck, codeql, dependency-review, changes, wasm-repro, quickstart, web, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -316,6 +359,8 @@ jobs:
       QUICKSTART_CHANGED: ${{ needs.changes.outputs.quickstart }}
       QUICKSTART: ${{ needs.quickstart.result }}
       WEB: ${{ needs.web.result }}
+      E2E_CHANGED: ${{ needs.changes.outputs.e2e }}
+      E2E: ${{ needs.e2e.result }}
     steps:
       - name: Check job results
         run: |
@@ -362,5 +407,11 @@ jobs:
             check quickstart "$QUICKSTART" no
           else
             check quickstart "$QUICKSTART" yes
+          fi
+          # e2e likewise: skipped only when the path filter did not match.
+          if [[ "$E2E_CHANGED" == true ]]; then
+            check e2e "$E2E" no
+          else
+            check e2e "$E2E" yes
           fi
           exit "$failed"

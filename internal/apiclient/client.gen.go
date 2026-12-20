@@ -1048,6 +1048,26 @@ type SecretWrite1 = interface{}
 // Examples: 4182
 type Seq = int64
 
+// ServerVersion The build of the instance, from `GET /v1/version`. `commit` and `built_at` are `null` when the
+// build did not record them (for example `go build` without the release flags).
+type ServerVersion struct {
+	// BuiltAt When the binary was built (RFC 3339, UTC), or `null`.
+	BuiltAt *time.Time `json:"built_at"`
+
+	// Commit The git commit the binary was built from (a full or short SHA-1 or SHA-256 hex digest), or `null`.
+	Commit *string `json:"commit"`
+
+	// GoVersion The Go toolchain the binary was built with, as `runtime.Version()` reports it (`go1.24.4`).
+	//
+	// Examples: go1.24.4
+	GoVersion string `json:"go_version"`
+
+	// Version The release version, SemVer without a leading `v` (`0.3.0`, `0.3.0-rc.4`), or `dev` for a build that is not a release.
+	//
+	// Examples: 0.3.0, 0.3.0-rc.4, dev
+	Version string `json:"version"`
+}
+
 // Session A browser session of the admin UI as the server returns it: metadata only, never the cookie
 // or its hash.
 type Session struct {
@@ -1147,6 +1167,11 @@ type Sink struct {
 	// Kind A registered sink kind (`GET /v1/plugins?interface=sink`).
 	Kind Kind `json:"kind"`
 
+	// Labels Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+	//
+	// Examples: {"team":"platform"}
+	Labels Labels `json:"labels"`
+
 	// ManagedBy Who owns the resource. `api`: created through this API (or `angelia apply`). `file`:
 	// created from a watch file loaded with `angelia serve --watches`; the API reads it but
 	// refuses to change or delete it (`409 managed-by-file`) until an admin adopts it with
@@ -1207,6 +1232,11 @@ type SinkWrite struct {
 	// Kind A registered sink kind (`GET /v1/plugins?interface=sink`).
 	Kind Kind `json:"kind"`
 
+	// Labels Owner labels of the sink (who manages it, for `angelia apply --prune -l`). They select no events; a sink gets events only through its subscriptions.
+	//
+	// Examples: {"team":"platform"}
+	Labels *Labels `json:"labels,omitempty"`
+
 	// Name Optional; when given it must equal the name in the path.
 	Name *Name `json:"name,omitempty"`
 }
@@ -1218,6 +1248,11 @@ type Subscription struct {
 
 	// Id Generated when the subscription is created; kept across updates. Part of the idempotency key of its deliveries.
 	Id Ulid `json:"id"`
+
+	// Labels Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+	//
+	// Examples: {"team":"platform"}
+	Labels Labels `json:"labels"`
 
 	// ManagedBy Who owns the resource. `api`: created through this API (or `angelia apply`). `file`:
 	// created from a watch file loaded with `angelia serve --watches`; the API reads it but
@@ -1243,7 +1278,7 @@ type SubscriptionFilter struct {
 	// Bump Bumps. Empty means any. Narrows the watch's `policy.bump`.
 	Bump *[]Bump `json:"bump,omitempty"`
 
-	// Labels The event's watch must carry all of these labels with equal values.
+	// Labels The event's watch must carry all of these labels with equal values. Not the subscription's own `labels`, which only say who owns it.
 	//
 	// Examples: {"team":"platform"}
 	Labels *Labels `json:"labels,omitempty"`
@@ -1279,6 +1314,11 @@ type SubscriptionPolicy struct {
 type SubscriptionWrite struct {
 	// Filter All given keys must match. An empty filter matches every `release.published` event.
 	Filter *SubscriptionFilter `json:"filter,omitempty"`
+
+	// Labels Owner labels of the subscription (who manages it, for `angelia apply --prune -l`). They select no events; `filter.labels` does, by the labels of the watch of each event.
+	//
+	// Examples: {"team":"platform"}
+	Labels *Labels `json:"labels,omitempty"`
 
 	// Name Optional; when given it must equal the name in the path.
 	Name *Name `json:"name,omitempty"`
@@ -1908,6 +1948,9 @@ type ListSinksParams struct {
 	// Cursor The opaque `next_cursor` of the previous page. Absent for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
+
 	// Kind Only sinks of these kinds.
 	Kind *[]Kind `form:"kind,omitempty" json:"kind,omitempty"`
 }
@@ -1947,6 +1990,9 @@ type ListSubscriptionsParams struct {
 
 	// Cursor The opaque `next_cursor` of the previous page. Absent for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
+	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
 
 	// Sink Only subscriptions that deliver to this sink (by name).
 	Sink *Name `form:"sink,omitempty" json:"sink,omitempty"`
@@ -2003,7 +2049,7 @@ type ListWatchesParams struct {
 	// Source Only watches (or events of watches) with these sources. On watches it matches the watch's `source` (a kind or a configured instance name); on events it matches `data.source`, which is always the base kind.
 	Source *SourceFilter `form:"source,omitempty" json:"source,omitempty"`
 
-	// Label Only watches that carry this label with this value, as `key=value`. Repeat to require several.
+	// Label Only resources (watches, sinks or subscriptions, by their own `labels`) that carry this label with this value, as `key=value`. Repeat to require several. On subscriptions it matches the owner `labels`, never `filter.labels`.
 	Label *LabelFilter `form:"label,omitempty" json:"label,omitempty"`
 }
 
@@ -3356,6 +3402,17 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/tokens/{id} (the `GetToken` operationId).
 	GetToken(ctx context.Context, id TokenId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetVersion Get the instance's build version
+	//
+	// The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+	// that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+	// the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+	// and an operator can check which release runs without shell access. Says nothing about the
+	// instance's configuration or host.
+	//
+	// Corresponds with GET /v1/version (the `GetVersion` operationId).
+	GetVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListWatches List watches
 	//
 	// Watches in ascending `name` order, one page at a time.
@@ -4566,6 +4623,27 @@ func (c *Client) RevokeToken(ctx context.Context, id TokenId, reqEditors ...Requ
 // Corresponds with GET /v1/tokens/{id} (the `GetToken` operationId).
 func (c *Client) GetToken(ctx context.Context, id TokenId, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTokenRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVersion Get the instance's build version
+//
+// The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+// that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+// the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+// and an operator can check which release runs without shell access. Says nothing about the
+// instance's configuration or host.
+//
+// Corresponds with GET /v1/version (the `GetVersion` operationId).
+func (c *Client) GetVersion(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVersionRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -6178,6 +6256,18 @@ func NewListSinksRequest(server string, params *ListSinksParams) (*http.Request,
 
 		}
 
+		if params.Label != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "label", *params.Label, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Kind != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
@@ -6457,6 +6547,18 @@ func NewListSubscriptionsRequest(server string, params *ListSubscriptionsParams)
 		if params.Cursor != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Label != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "label", *params.Label, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -6911,6 +7013,33 @@ func NewGetTokenRequest(server string, id TokenId) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/v1/tokens/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetVersionRequest constructs an http.Request for the GetVersion method
+func NewGetVersionRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/version")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -8079,6 +8208,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/tokens/{id} (the `GetToken` operationId).
 	GetTokenWithResponse(ctx context.Context, id TokenId, reqEditors ...RequestEditorFn) (*GetTokenResponse, error)
+
+	// GetVersionWithResponse Get the instance's build version
+	//
+	// The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+	// that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+	// the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+	// and an operator can check which release runs without shell access. Says nothing about the
+	// instance's configuration or host.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/version (the `GetVersion` operationId).
+	GetVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVersionResponse, error)
 
 	// ListWatchesWithResponse List watches
 	//
@@ -11822,6 +11964,89 @@ func (r GetTokenResponse) ContentType() string {
 	return ""
 }
 
+// GetVersionResponse401Headers the declared response headers of an HTTP 401 response for GetVersion
+type GetVersionResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+// GetVersionResponse503Headers the declared response headers of an HTTP 503 response for GetVersion
+type GetVersionResponse503Headers struct {
+	RetryAfter *int
+}
+
+type GetVersionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ServerVersion
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON500 the response for an HTTP 500 `application/problem+json` response
+	ApplicationproblemJSON500 *InternalError
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *Unavailable
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetVersionResponse401Headers
+	// Headers503 the parsed response headers for an HTTP 503 response
+	Headers503 *GetVersionResponse503Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVersionResponse) GetJSON200() *ServerVersion {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetVersionResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r GetVersionResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON500 returns the response for an HTTP 500 `application/problem+json` response
+func (r GetVersionResponse) GetApplicationproblemJSON500() *InternalError {
+	return r.ApplicationproblemJSON500
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r GetVersionResponse) GetApplicationproblemJSON503() *Unavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVersionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVersionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVersionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVersionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListWatchesResponse401Headers the declared response headers of an HTTP 401 response for ListWatches
 type ListWatchesResponse401Headers struct {
 	WWWAuthenticate *string
@@ -13344,6 +13569,25 @@ func (c *ClientWithResponses) GetTokenWithResponse(ctx context.Context, id Token
 		return nil, err
 	}
 	return ParseGetTokenResponse(rsp)
+}
+
+// GetVersionWithResponse Get the instance's build version
+//
+// The build of the instance that answers: its release `version` (SemVer, or `dev` for a build
+// that is not a release), the git `commit` and the time it was built (`built_at`), `null` when
+// the build did not record them, and the Go toolchain it was built with. The admin UI shows it,
+// and an operator can check which release runs without shell access. Says nothing about the
+// instance's configuration or host.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/version (the `GetVersion` operationId).
+func (c *ClientWithResponses) GetVersionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVersionResponse, error) {
+	rsp, err := c.GetVersion(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVersionResponse(rsp)
 }
 
 // ListWatchesWithResponse List watches
@@ -17005,6 +17249,83 @@ func ParseGetTokenResponse(rsp *http.Response) (*GetTokenResponse, error) {
 		response.Headers401 = &headers
 	case rsp.StatusCode == 503:
 		var headers GetTokenResponse503Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers503 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetVersionResponse parses an HTTP response from a GetVersionWithResponse call
+func ParseGetVersionResponse(rsp *http.Response) (*GetVersionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVersionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ServerVersion
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Unavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetVersionResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	case rsp.StatusCode == 503:
+		var headers GetVersionResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
 			var value int
 			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {

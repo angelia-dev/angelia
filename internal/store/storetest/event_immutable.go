@@ -38,13 +38,13 @@ func testEventImmutable(t *testing.T, open opener) {
 	}
 
 	// Retention still deletes events.
-	res, err := s.PruneHistory(ctx, t0.Add(time.Second), 0)
+	res, err := s.PruneHistory(ctx, t0.Add(time.Second), time.Time{}, 0)
 	must(t, err)
 	if res.Events != 0 {
 		t.Fatalf("pruned %d events with a pending delivery", res.Events)
 	}
 	deliverAll(t, s)
-	if res, err = s.PruneHistory(ctx, t0.Add(time.Second), 0); err != nil || res.Events != 1 {
+	if res, err = s.PruneHistory(ctx, t0.Add(time.Second), time.Time{}, 0); err != nil || res.Events != 1 {
 		t.Fatalf("PruneHistory = %+v, %v; want 1 event deleted", res, err)
 	}
 }

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/angelia-dev/angelia/internal/store"
@@ -20,20 +21,50 @@ import (
 // delivery that died yesterday on an event older than the cutoff is deleted in
 // this run. Keeping a longer dead-letter window needs a delivery timestamp,
 // which is a migration and not part of this function.
-func (s *Store) PruneHistory(ctx context.Context, before time.Time, batch int) (store.PruneResult, error) {
-	return s.pruneHistory(ctx, before, batch, nil)
+func (s *Store) PruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int) (store.PruneResult, error) {
+	return s.pruneHistory(ctx, before, sessionsBefore, batch, pruneMinYield, nil)
 }
 
-// pruneHistory is PruneHistory with a hook. afterBatch, when not nil, runs after
-// each batch has committed and before the next one starts, so tests can run
-// writers between batches. No transaction is open while it runs.
-func (s *Store) pruneHistory(ctx context.Context, before time.Time, batch int, afterBatch func()) (store.PruneResult, error) {
+// pruneMinYield is the shortest pause between two prune batches. SQLite has
+// one writer: a first prune of a large history runs many batches in a row,
+// and without a pause the writers queued behind each batch (an event append,
+// a delivery lease) would race the next batch for the lock, and could wait for
+// many batches before they get it. After each batch the prune sleeps for as
+// long as the batch took, at least pruneMinYield, so it holds the write lock
+// at most half the time and a waiting writer runs before the next batch.
+const pruneMinYield = 20 * time.Millisecond
+
+// pruneHistory is PruneHistory with test knobs. minYield is the shortest pause
+// between batches (see pruneMinYield). afterBatch, when not nil, runs after
+// each batch has committed and before the pause and the next batch, so tests
+// can run writers between batches. No transaction is open while it runs.
+//
+// The prune runs to the end in one call; it has no cap on the batches of one
+// call. The pause bounds what it costs the writers, and a cap would leave the
+// rest of a large first prune for the next hourly run for no gain.
+//
+// The UI sessions are pruned even when the event part fails, and the errors
+// of both parts are joined.
+func (s *Store) pruneHistory(ctx context.Context, before, sessionsBefore time.Time, batch int, minYield time.Duration, afterBatch func()) (store.PruneResult, error) {
 	batch = pruneBatchSize(batch)
+	res, err := s.pruneEvents(ctx, before, batch, minYield, afterBatch)
+	n, serr := s.pruneUISessions(ctx, sessionsBefore, batch)
+	res.UISessions = n
+	return res, errors.Join(err, serr)
+}
+
+// pruneEvents is the event part of pruneHistory.
+func (s *Store) pruneEvents(ctx context.Context, before time.Time, batch int, minYield time.Duration, afterBatch func()) (store.PruneResult, error) {
+	if before.IsZero() { // history.retention: 0, the event history is kept
+		return store.PruneResult{}, nil
+	}
 	cutoff := millis(before)
 	var res store.PruneResult
 	var after int64 // seq of the last event examined; 0 starts from the beginning
 	for {
+		started := time.Now()
 		var upTo int64 // seq of the last event of this batch; 0: no candidates left
+		var full bool  // the batch had batch candidates: more may follow
 		var deliveries, events int64
 		err := s.withTx(ctx, func(q *Queries) error {
 			seqs, err := q.PruneBatchEnd(ctx, PruneBatchEndParams{AfterSeq: after, Before: cutoff, Batch: int64(batch)})
@@ -43,7 +74,7 @@ func (s *Store) pruneHistory(ctx context.Context, before time.Time, batch int, a
 			if len(seqs) == 0 {
 				return nil
 			}
-			upTo = seqs[len(seqs)-1]
+			upTo, full = seqs[len(seqs)-1], len(seqs) == batch
 			deliveries, err = q.PruneDeliveries(ctx, PruneDeliveriesParams{AfterSeq: after, UpToSeq: upTo, Before: cutoff})
 			if err != nil {
 				return wrap(err, "prune deliveries", "")
@@ -62,6 +93,45 @@ func (s *Store) pruneHistory(ctx context.Context, before time.Time, batch int, a
 		after = upTo
 		if afterBatch != nil {
 			afterBatch()
+		}
+		if !full {
+			// Fewer candidates than a batch: none is left after upTo.
+			return res, nil
+		}
+		if err := sleepCtx(ctx, max(time.Since(started), minYield)); err != nil {
+			return res, err
+		}
+	}
+}
+
+// sleepCtx waits for d, or returns ctx's error when ctx ends first.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// pruneUISessions deletes the UI sessions that expired or were revoked before
+// the cutoff, batch rows per statement, until a statement deletes fewer. Each
+// statement is its own transaction. A zero before deletes nothing.
+func (s *Store) pruneUISessions(ctx context.Context, before time.Time, batch int) (int64, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	var total int64
+	for {
+		n, err := s.q.PruneUISessions(ctx, PruneUISessionsParams{Before: millis(before), Batch: int64(batch)})
+		if err != nil {
+			return total, wrap(err, "prune ui sessions", "")
+		}
+		total += n
+		if n < int64(batch) {
+			return total, nil
 		}
 	}
 }
