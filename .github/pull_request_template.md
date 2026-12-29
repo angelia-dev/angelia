@@ -14,7 +14,7 @@ Closes #<issue>
 
 - [ ] All acceptance criteria met and checked above
 - [ ] CI green: the **CI OK** check (build, lint, tests with `-race`, govulncheck)
-- [ ] Commits are signed off (DCO) and carry `Graft-Agent`, `Graft-Model` and `Graft-Task` trailers
+- [ ] Commits are signed off (DCO)
 - [ ] Docs, examples and ADRs updated if behaviour or a decision changed
 - [ ] No new undeclared network hosts, secrets, dependencies or public-contract changes
 - [ ] Actuals recorded on the issue (attempts, wall-clock, human takeover)
