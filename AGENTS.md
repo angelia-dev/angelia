@@ -67,27 +67,19 @@ docs/adr/               architecture decision records
 - Interfaces from [architecture.md §3](docs/architecture.md#3-component-view) (`Source`, `Sink`) are contracts: changing them needs an ADR.
 - Decisions that a story produces go into an ADR in [docs/adr/](docs/adr/README.md) (copy the template).
 - Never commit secrets, tokens, personal data or real hostnames other than public registries. Fixtures must be synthetic or public data.
-- Do not change `graft.yaml`, `AGENTS.md`, CI permissions or the release pipeline unless the issue asks for it.
+- Do not change `AGENTS.md`, CI permissions or the release pipeline unless the issue asks for it.
 
-## Commits and provenance (Graft)
-Conventional Commits (`feat(source/pypi): …`), signed off (`git commit -s`, DCO). Every commit made by an agent also carries Graft trailers in its last paragraph:
-
-```
-Graft-Agent: claude-code
-Graft-Model: <model id>
-Graft-Task: #<issue number>
-```
+## Commits
+Conventional Commits (`feat(source/pypi): …`), signed off (`git commit -s`, DCO).
 
 ## Review
-- Graft posts an intent card and applies [`graft.yaml`](graft.yaml).
-- Trivial and small low-risk changes can be approved without a human.
-- Changes touching sensitive paths (secrets, netguard, plugin host, webhook signing, API auth, migrations, workflows, Dockerfile, release config), large changes and anything Graft rates `sensitive` need the maintainer.
+- Changes touching sensitive paths (secrets, netguard, plugin host, webhook signing, API auth, migrations, workflows, Dockerfile, release config) and large changes need the maintainer.
 - Address review comments in new commits; don't force-push over reviewed commits.
 
 ## Definition of done
 - [ ] All acceptance criteria met and checked in the PR description
 - [ ] CI green: the **CI OK** check (build, lint, tests with `-race`, govulncheck)
-- [ ] Commits are signed off and carry the Graft trailers
+- [ ] Commits are signed off
 - [ ] Docs, examples and ADRs updated if behaviour or a decision changed
 - [ ] No new undeclared network hosts, secrets, dependencies or public-contract changes
 - [ ] On the issue, record **actuals**: agent attempts, wall-clock time, whether a human took over. These feed the [estimation](docs/ESTIMATION.md) recalibration.
