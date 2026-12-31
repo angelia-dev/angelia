@@ -40,7 +40,7 @@ func serveAndGetCfg(t *testing.T, extra, path string, args ...string) (int, stri
 			t.Error("serve did not exit")
 		}
 	}()
-	for range 100 {
+	for range startPolls {
 		resp, err := http.Get("http://" + addr + path)
 		if err == nil {
 			defer func() { _ = resp.Body.Close() }()
@@ -135,7 +135,7 @@ func serveTwo(t *testing.T, extra, metricsAddr string, args ...string) (main, ot
 	get := func(base string) func(string) (int, string) {
 		return func(path string) (int, string) {
 			t.Helper()
-			for range 250 {
+			for range startPolls {
 				resp, err := http.Get("http://" + base + path)
 				if err == nil {
 					defer func() { _ = resp.Body.Close() }()

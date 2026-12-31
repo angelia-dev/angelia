@@ -42,7 +42,7 @@ func TestServeMountsMCPWithAPIRole(t *testing.T) {
 			}()
 
 			var resp *http.Response
-			for range 100 {
+			for range startPolls {
 				req, _ := http.NewRequestWithContext(t.Context(), "POST", "http://"+addr+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 				req.Header.Set("Content-Type", "application/json")
 				r, err := http.DefaultClient.Do(req)

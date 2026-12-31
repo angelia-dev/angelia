@@ -280,11 +280,12 @@ func TestServeBootstrapsFromFile(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- root.ExecuteContext(ctx) }()
 	ready := false
-	for range 200 {
+	for range startPolls {
 		if resp, err := http.Get("http://" + addr + "/readyz"); err == nil { //nolint:noctx // a local test server
 			_ = resp.Body.Close()
-			ready = resp.StatusCode == http.StatusOK
-			break
+			if ready = resp.StatusCode == http.StatusOK; ready {
+				break
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
