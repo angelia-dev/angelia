@@ -35,6 +35,7 @@ const (
 	SlugInternalError        = "internal-error"
 	SlugUnavailable          = "unavailable"
 	SlugPreconditionFailed   = "precondition-failed"
+	SlugTooManyFailedAuth    = "too-many-failed-auth"
 )
 
 // problemKinds gives each slug its status and fixed title.
@@ -63,6 +64,7 @@ var problemKinds = map[string]struct {
 	SlugInternalError:        {http.StatusInternalServerError, "Internal error"},
 	SlugUnavailable:          {http.StatusServiceUnavailable, "Unavailable"},
 	SlugPreconditionFailed:   {http.StatusPreconditionFailed, "Precondition failed"},
+	SlugTooManyFailedAuth:    {http.StatusTooManyRequests, "Too many failed authentications"},
 }
 
 // ProblemDetail is an RFC 9457 problem detail. It is also the error the handlers

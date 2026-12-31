@@ -52,6 +52,8 @@ type testIssuer struct {
 	// OAuth error body.
 	tokenStatus int
 	noIDToken   bool
+	// jwksStatus, if set, is the status of the keys, whose body is not JSON.
+	jwksStatus int
 	// discoveryHits counts the discovery requests.
 	discoveryHits int
 	// clientAuth is how the last token request authenticated the client.
@@ -108,6 +110,14 @@ func (is *testIssuer) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (is *testIssuer) serveJWKS(w http.ResponseWriter, _ *http.Request) {
+	is.mu.Lock()
+	status := is.jwksStatus
+	is.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("<html>"))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 		{Key: is.key.Public(), KeyID: "k1", Algorithm: string(is.alg), Use: "sig"},

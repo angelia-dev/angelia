@@ -10,6 +10,7 @@
 # Authentication: API tokens, sessions, admin UI sign-in
 /internal/api/auth.go       @mmornati
 /internal/apitoken/         @mmornati
+/internal/authlimit/        @mmornati
 /internal/webauth/          @mmornati
 /internal/webui/            @mmornati
 

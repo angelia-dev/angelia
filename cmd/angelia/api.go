@@ -10,6 +10,7 @@ import (
 
 	"github.com/angelia-dev/angelia/internal/api"
 	"github.com/angelia-dev/angelia/internal/apitoken"
+	"github.com/angelia-dev/angelia/internal/authlimit"
 	"github.com/angelia-dev/angelia/internal/buildinfo"
 	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/mcp"
@@ -51,8 +52,13 @@ func newAPIServer(cfg *config.Config, st store.APIStore, sources *source.Registr
 // --drain-timeout (see apiDrainWait).
 func apiOptions(cfg *config.Config, st store.APIStore, sources *source.Registry, keys *secrets.Keyring, m *metrics.Metrics, drain time.Duration, log *slog.Logger) (api.Options, error) {
 	auth := apitoken.NewAuthenticator(st, log)
+	lopts := authlimit.Options{Proxies: cfg.HTTP.TrustedProxyPrefixes(), Logger: log}
+	if m != nil { // a nil *Metrics in the interface field would panic
+		lopts.Metrics = m
+	}
+	limit := authlimit.New(lopts) // one for the API, /mcp and the sign-in
 	opts := api.Options{
-		Store: st, Auth: auth, Sources: sources, Plugins: builtinPlugins(sources.Kinds(), execSinkKinds(cfg)...),
+		Store: st, Auth: auth, AuthLimit: limit, Sources: sources, Plugins: builtinPlugins(sources.Kinds(), execSinkKinds(cfg)...),
 		ExecCommands: cfg.Exec.CommandNames(), API: cfg.API, DrainWait: apiDrainWait(drain), AllowHTTPHosts: cfg.HTTP.AllowHTTPHosts, Secrets: keys, Logger: log,
 		AuthLoop: func(ctx context.Context) error {
 			return auth.Run(ctx, tokenFlushTick, tokenFlushTimeout) //nolint:wrapcheck // the api role wraps it
@@ -71,7 +77,7 @@ func apiOptions(cfg *config.Config, st store.APIStore, sources *source.Registry,
 		opts.Metrics = m
 	}
 	if cfg.UI.Enabled {
-		sessions, handler, err := uiAuth(cfg, st, m, log)
+		sessions, handler, err := uiAuth(cfg, st, m, limit, log)
 		if err != nil {
 			return api.Options{}, err
 		}
@@ -92,7 +98,7 @@ func apiOptions(cfg *config.Config, st store.APIStore, sources *source.Registry,
 // uiAuth builds the admin UI's sessions and sign-in handler (ADR 0033 §4):
 // the GitHub OAuth App and the OIDC providers (#268), whose requests go
 // through the netguard client.
-func uiAuth(cfg *config.Config, st store.APIStore, m *metrics.Metrics, log *slog.Logger) (*webauth.Sessions, *webauth.Handler, error) {
+func uiAuth(cfg *config.Config, st store.APIStore, m *metrics.Metrics, limit *authlimit.Guard, log *slog.Logger) (*webauth.Sessions, *webauth.Handler, error) {
 	var obs netguard.Observer
 	if m != nil { // a typed nil would panic in netguard
 		obs = m
@@ -139,7 +145,7 @@ func uiAuth(cfg *config.Config, st store.APIStore, m *metrics.Metrics, log *slog
 		providers = append(providers, p)
 	}
 	sessions := webauth.NewSessions(st, cfg.UI, log)
-	hopts := webauth.HandlerOptions{Providers: providers, Sessions: sessions, UI: cfg.UI, Logger: log}
+	hopts := webauth.HandlerOptions{Providers: providers, Sessions: sessions, UI: cfg.UI, AuthLimit: limit, Logger: log}
 	if m != nil {
 		m.UIProviders(webauth.ProviderNames(cfg.UI)...)
 		hopts.Metrics = m

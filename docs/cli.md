@@ -327,7 +327,8 @@ of stream, 5xx and 429 answers (honouring `Retry-After`), resuming after the
 last event seen, and prints one `reconnecting in ...` line on stderr each time.
 The wait is the server's `retry:` hint, clamped to 100 ms-5 min. A connection
 silent for 45 s (three keep-alives) is dropped and reopened. Other 4xx answers
-(401, 403, 410) end the command. Ctrl-C stops it. `--no-reconnect` exits when
+(401, 403, 410) end the command, and so does `429 too-many-failed-auth`, which
+the server sends instead of a `401` after too many failures. Ctrl-C stops it. `--no-reconnect` exits when
 the stream ends.
 
 `--all` of `event list` and the other lists stops with an error when the server

@@ -27,6 +27,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 | `http.allow_networks` | `ANGELIA_HTTP_ALLOW_NETWORKS` (comma-separated) | empty | list of CIDR prefixes (`10.0.0.0/8`, `fd00::/8`); see [Outgoing HTTP](#outgoing-http-and-private-networks) |
 | `http.allow_private_hosts` | `ANGELIA_HTTP_ALLOW_PRIVATE_HOSTS` (comma-separated) | empty | list of at most 64 exact lower-case host names, no wildcard, IP address, port or trailing dot; see [Outgoing HTTP](#outgoing-http-and-private-networks) |
 | `http.allow_http_hosts` | `ANGELIA_HTTP_ALLOW_HTTP_HOSTS` (comma-separated) | empty | list of lower-case host names or IPv4 addresses, no scheme or port |
+| `http.trusted_proxies` | `ANGELIA_HTTP_TRUSTED_PROXIES` (comma-separated) | empty | list of CIDR prefixes or IP addresses of the reverse proxies in front of Angelia (`10.0.0.0/8`, `192.0.2.7`); see [Trusted proxies](#failed-authentications-and-trusted-proxies) |
 | `sources.<name>.kind` | none | empty (the key is the kind) | a built-in source kind other than `http-json` and `http-regex` (for a private Go proxy, `go-proxy`: [Go proxy](private-registries.md#go-proxy-athens-artifactory-nexus)); makes the key a [named instance](private-registries.md#several-registries-of-one-kind), such as `sources.npm-internal.kind: npm` |
 | `sources.<kind>.base_url` | `ANGELIA_SOURCES_<KIND>_BASE_URL` | empty | absolute http(s) URL; for `oci` a bare origin (no path), which pins the source to that registry: without it the built-in `oci` fetches, anonymously, from the registry named in each image |
 | `sources.<name>.api` | none | `json` | `pypi` sources only: `json` (the PyPI JSON API) or `simple` (the Simple API, PEP 503 / PEP 691, for pypiserver); see [pypiserver](private-registries.md#pypiserver-and-other-simple-api-only-indexes) |
@@ -362,7 +363,9 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
 - Every request needs a bearer token: an API token (`ang_…`, [ADR 0030](adr/0030-api-tokens.md))
   with one scope, `read`, `write` or `admin`, sent as `Authorization: Bearer <token>`. The server
   stores a SHA-256 hash of each token, never the token. A missing, malformed, unknown, revoked or
-  expired token gets the same `401 unauthorized`; a scope that is too low gets `403 forbidden`.
+  expired token gets the same `401 unauthorized` (after too many failures,
+  [`429 too-many-failed-auth`](#failed-authentications-and-trusted-proxies)); a scope that is too low gets
+  `403 forbidden`.
   The health, readiness and metrics routes need no token.
 - Tokens are managed under `/v1/tokens` with an `admin` token: `POST` creates one and returns it
   **once**, in the `201` body only (store it then; it cannot be read again); `GET` lists or reads
@@ -377,7 +380,8 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
 - Bodies are limited to 1 MiB (`413 payload-too-large`). While the process drains, the API answers
   `503 unavailable` with `Retry-After: 5`, and open event streams are closed.
 - Each request writes one `api request` record to the log with its request id, method, path, route,
-  status, size, duration, principal (the token's id), scope and `token_name`. A `401` record has
+  status, size, duration, principal (the token's id), scope and `token_name`. A `401` record (or `429`,
+  [below](#failed-authentications-and-trusted-proxies)) has
   `auth_failure` instead (`missing`, `malformed`, `unknown`, `revoked` or `expired`), plus the
   `token_id` for `revoked` and `expired` only, so that an old token still in use can be found;
   `angelia_api_auth_failures_total` counts the same reasons. Headers, the query string and bodies
@@ -385,6 +389,41 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
   Replays, secret writes, token creates and revocations, and consumer creates, filter changes and
   deletes also write an `api audit` record (with the actor's token id and name; never a token or a
   hash); consumer acks are frequent and are only in the access log.
+
+### Failed authentications and trusted proxies
+
+A client that presents refused credentials more than 20 times within a minute gets
+`429 too-many-failed-auth` with `Retry-After` instead of `401` for its further failures, until the minute
+that began with its first failure ends ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)).
+This covers `/v1`, `/mcp` and the admin UI's sign-in callback (which shows its usual page), with one count per
+client for all three. An IPv6 client is counted by its `/64`.
+
+- **Valid credentials are never refused**, whatever the client's address did before. A request without any
+  credentials is an ordinary `401` and is not counted.
+- It does not make a guess cheaper for the instance: each one is still looked up. Limit the request rate at the
+  reverse proxy if you need that.
+- Counts are in memory, per process; there is no setting for the limit. Throttled requests are counted by
+  [`angelia_auth_throttled_total`](operations/metrics.md#metrics), and the first one of a client's window writes an
+  `api audit` record with `action=auth.throttled`. Neither holds the client's address.
+
+By default the client is the TCP peer, so all clients behind a reverse proxy share one count. List the proxy to
+tell them apart:
+
+```yaml
+http:
+  trusted_proxies: [192.0.2.7]   # the proxy's own address, or a subnet that holds only proxies
+```
+
+- `X-Forwarded-For` is read only when the peer is in the list, from the right: the client is the first address
+  that is not itself in the list. Whatever the client wrote further left is ignored. List every proxy of a chain.
+- The proxy must append the peer's address to `X-Forwarded-For` or replace the header; if it passes the client's
+  own header through unchanged, clients can choose their address.
+- List the proxy's exact address, or a subnet dedicated to the proxies, not a network that clients or other
+  services are in: every address in the list can name any client it likes.
+- The `listen` port must not be reachable around the proxy: a client that connects from a listed address, or through
+  something else that has one (a published container port behind the same gateway, for example), can forge the header.
+- `config check` warns about a `/0` prefix, and refuses
+  host names, ports, zones and IPv4-mapped IPv6 addresses.
 
 ### Watch limit
 

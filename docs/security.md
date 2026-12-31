@@ -38,7 +38,8 @@ and [ADR 0042](adr/0042-exec-sink.md#threat-cases), which this document does not
   Angelia and them, sink receivers, API and browser clients without a valid credential, and identity
   providers' answers until verified.
 - **Deployment.** Angelia serves plain HTTP; TLS is terminated by a reverse proxy in front of the `api` role
-  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). Angelia reads no forwarded header. The official
+  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). The only forwarded header Angelia reads
+  is `X-Forwarded-For`, and only from `http.trusted_proxies` ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)). The official
   image is distroless and runs as uid 65532 ([Dockerfile](../Dockerfile)); the documented systemd unit is
   sandboxed ([install.md](install.md#as-a-systemd-service)).
 - **Not yet in the binary.** Third-party plugins: `internal/plugin/wasm` is the Phase 0 prototype and is not
@@ -212,7 +213,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
-| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md)) | — | mitigated |
+| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure, or one `429` once the client is throttled (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md), [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | — | mitigated |
 | S | Token leaked in logs, process lists or CI artefacts | the access log never logs headers, query strings or bodies, and redacts credential-like path segments ([configuration.md, REST API](configuration.md#rest-api)); recognisable `ang_` format and regex for scanners; revocable by id ([ADR 0030 T1](adr/0030-api-tokens.md)) | `--token` on a command line is visible in `ps` (documented); `ang_` is not yet registered with GitHub secret scanning ([ADR 0030](adr/0030-api-tokens.md)) | mitigated |
 | S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear. Angelia sends no `Strict-Transport-Security` header; the reverse proxy or CDN must add it, or a first plain-http visit can be downgraded | accepted (documented) |
 | T | Lost update when two clients edit one object | conditional writes with `ETag`/`If-Match` ([admin-ui.md](admin-ui.md)) | — | mitigated |
@@ -220,7 +221,8 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; `metrics.listen` moves `/metrics` to a separate address ([operations/metrics.md](operations/metrics.md#separate-listen-address)) | without `metrics.listen` (the default), `/metrics` is on the listen address: if that is public, anyone reads counts, source kinds, limiter host entries and, from `angelia_build_info{version}` and `go_info`, the build | mitigated (opt-in) |
 | I | Build fingerprinting by a `read` principal | `GET /v1/version` needs `read` and returns version, commit, build time and Go version, nothing about config or host (`internal/api/version.go`) | lets a read token match the instance to known CVEs | accepted |
 | I | Watch names, coordinates and labels exposed to a `read` principal | by design: `read` sees the configuration except secret values; sinks mask `x-angelia-secret` values ([ADR 0024 §7](adr/0024-secrets-encrypted-at-rest.md#7-write-only-everywhere)) | — | mitigated |
-| D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read | no per-client throttling and no cap on concurrent token lookups: each well-formed guess costs one store read (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)); needs a trusted-proxy setting first | follow-up 2 |
+| D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read; after 20 failed authentications of a client in a minute the next failures get `429`, with a metric and an audit record (`internal/authlimit`, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | the throttle never refuses valid credentials, so it runs after the check: each well-formed guess still costs one store read, and there is no cap on concurrent token lookups (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)). Counts are per process | accepted |
+| S | A client forges `X-Forwarded-For` to escape its count or to spend another client's | the header is read only from `http.trusted_proxies` (default: none), from the right, up to the first untrusted address ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)); a spent count never refuses valid credentials | too wide a prefix lets clients choose their address (`config check` warns on `/0`) | mitigated |
 | E | A token used beyond its scope | per-operation scope from the embedded OpenAPI document, tested over every route (`TestScopesFromSpec`, `TestAuthEveryRoute`, [ADR 0030 T5](adr/0030-api-tokens.md)); `admin` gates for sinks, `*_ref`, generic watches and tokens | Owner labels on sinks and subscriptions are a convention for `apply --prune`, not access control. A `write` principal can relabel a subscription into or out of a prune scope; prune refuses an empty scope per kind without `--prune-allow-empty` ([cli.md](cli.md)) | mitigated |
 | E | Revoked token keeps working | no cache: the next request fails; an open SSE stream re-checks within 60 s ([ADR 0030 T6](adr/0030-api-tokens.md), `internal/api/stream.go`) | up to 60 s on an open stream | mitigated |
 | E | An agent with a token mints more tokens or is steered by injected text | no MCP tool manages tokens ([ADR 0030 T5](adr/0030-api-tokens.md)); MCP calls go through the same REST scope checks; docs advise a `read` token ([mcp.md](mcp.md#untrusted-data)) | prompt injection from release data is the agent host's problem | mitigated (documented) |
@@ -286,9 +288,9 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
 1. **Protect `/metrics`.** Done: `metrics.listen` serves `/metrics` on a separate address, so the public
    port does not expose it ([ADR 0019 amendment](adr/0019-prometheus-metrics-on-the-listen-address.md),
    #325). It is opt-in: without it, refuse `/metrics` at the reverse proxy.
-2. **Trusted-proxy setting, then failed-auth throttling.** Add a setting for which proxies' `X-Forwarded-For`
-   to trust; then a per-client limit on `401`s and, optionally, the global cap on concurrent token lookups
-   left open in [ADR 0030 T11](adr/0030-api-tokens.md) (question 7).
+2. **Trusted-proxy setting, then failed-auth throttling.** Done (#326, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)):
+   `http.trusted_proxies`, and `429` for a client's further failed authentications. The global cap on
+   concurrent token lookups of [ADR 0030 T11](adr/0030-api-tokens.md) (question 7) stays an accepted risk.
 3. **Sensitive-path review.** Done: [CODEOWNERS](../.github/CODEOWNERS) replaces the former `graft.yaml`
    list (removed in #320) and fixes its gaps (`internal/api/auth.go`, `internal/apitoken/`, `internal/webauth/`,
    `internal/webui/`, `internal/sink/exec/`). Enforcing code-owner review needs a second reviewer account.

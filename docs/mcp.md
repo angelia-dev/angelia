@@ -110,7 +110,9 @@ role runs. A generic client configuration:
 ```
 
 - **Authentication.** The same bearer API tokens as `/v1/`, checked before any MCP processing: a missing,
-  malformed or unknown token, or one with no scope, gets `401` with the same `WWW-Authenticate` challenge.
+  malformed or unknown token, or one with no scope, gets `401` with the same `WWW-Authenticate` challenge,
+  or `429` with `Retry-After` once its client has failed too often
+  ([Failed authentications](configuration.md#failed-authentications-and-trusted-proxies)).
   There is no MCP OAuth authorization or protected-resource metadata.
 - **Scopes per tool call.** Each tool call makes its REST calls in memory, through the REST pipeline, with
   exactly the request's `Authorization` header. A `read` token can list every tool and call the reads;
@@ -129,7 +131,7 @@ role runs. A generic client configuration:
 - **Limits.** Bodies above 1 MiB get `413`, with or without `Content-Length`. While the instance drains,
   a new `/mcp` request gets `503` with `Retry-After`, like `/v1/`; a request already accepted completes
   its REST calls.
-- **Error bodies.** The refusals above (`401`, `403` for `Origin`, `405`, `400` for a batch, `413`, `503`)
+- **Error bodies.** The refusals above (`401`, `403` for `Origin`, `405`, `400` for a batch, `413`, `429`, `503`)
   are problem documents (`application/problem+json`). The SDK's own refusals are `text/plain`: the
   DNS-rebinding `403`, and the `400` for an unknown method or malformed JSON-RPC.
 - **Logging.** One access-log record per `/mcp` request (`route: /mcp`, the principal, the status), and one
