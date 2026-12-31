@@ -69,9 +69,12 @@ Each command builds what it measures, runs once and prints the verdict. Exit sta
 Target (story angelia-dev/angelia#64, [architecture.md §6](../docs/architecture.md#6-language-and-framework-phase-0-assumptions)):
 2,000 real public repositories at the default interval for 24 hours on one token, with **zero 403
 and zero 429** responses from `api.github.com`, and charged requests under the token's hourly limit.
+Since [ADR 0046](../docs/adr/0046-github-release-change-detection.md) (#228) it is also judged on
+**requests charged per check** after the first cycle, ≤ 0.10, with requests sent per check under 1.5.
 The ETag hit rate after the first cycle is reported as information against the original 90% goal:
-the first live run (2026-11-09, 6.5 h) measured 60% with the budget well inside the limit, and the
-maintainer chose to judge the benchmark by the budget and to raise the hit rate in a follow-up story.
+the first live run (2026-11-09, 6.5 h) measured 60% with the budget well inside the limit (about 0.41
+charged per check); the source now probes the tags listing and reads the releases listing only when
+the ADR calls for it, so a probe 304 counts as not modified and the hit rate changed meaning.
 
 ```
 export ANGELIA_BENCH_GITHUB_TOKEN=…        # public read-only; see "The benchmark machine"
@@ -121,7 +124,9 @@ says so in the report and is a smoke run, not a result for #64.
 |---|---|---|
 | 403 responses | `angelia_netguard_responses_total{host="api.github.com",class="403"}`, whole run | 0 |
 | 429 responses | same, `class="429"` | 0 |
-| ETag hit rate after the first cycle | `angelia_source_fetches_total{source="github-release"}`: `not_modified / (ok + not_modified)`, from the end of the first cycle to the end of the run | > 90% (information) |
+| Requests charged per check after the first cycle | charged responses (every class but 304) / checks (`ok` + `not_modified` + `error`), from the end of the first cycle to the end of the run | ≤ 0.10 ([ADR 0046](../docs/adr/0046-github-release-change-detection.md); not measured, and then not failed, when the first cycle did not end) |
+| Requests sent per check after the first cycle | every attempt (304 and `error` included: what angelia's limiter counts) / the same checks | < 1.5 (same) |
+| ETag hit rate after the first cycle (checks that cost nothing) | `angelia_source_fetches_total{source="github-release"}`: `not_modified / (ok + not_modified)`, from the end of the first cycle to the end of the run | > 90% (information) |
 | Requests charged to the token, busiest 60 minutes | every response but 304 (2xx, 3xx, 403, 4xx, 429, 5xx), from the per-minute scrapes | < the token's hourly limit: `limit` of `GET /rate_limit` (core), 5,000 if it cannot be read |
 | Rate limit remaining, low-water mark (optional) | GitHub's `GET /rate_limit`, core, sampled every minute | > 0 |
 
@@ -150,15 +155,19 @@ or `429` response", and the same for the secondary limits).
 request does not count against your primary rate limit if a `304` response is returned and the request
 was made while correctly authorized with an `Authorization` header"
 ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests-if-appropriate)).
-The `github-release` source sends the first page's ETag as `If-None-Match` with an `Authorization:
-Bearer` header, so an unchanged repository costs nothing. `GET /rate_limit` is free too: "Calling this
+The `github-release` source sends the tags listing's ETag as `If-None-Match` with an `Authorization:
+Bearer` header, and reads the releases listing (page 1 conditional too) only when a tag changed, a new
+tag has no release yet, or 6 hours have passed ([ADR 0046](../docs/adr/0046-github-release-change-detection.md)),
+so an unchanged repository costs nothing. `GET /rate_limit` is free too: "Calling this
 endpoint does not count against your primary rate limit, but it can count against your secondary rate
 limit" (rate limits page); the harness calls it once a minute.
 
 Steady state, with *R* repositories at interval *I* (seconds), *p* requests per check and an ETag hit
 rate *h*:
 
-- requests sent per hour = *R* × 3600 / *I* × *p* = 2,000 × 3600 / 3600 × 1 = **2,000/h**;
+- requests sent per hour = *R* × 3600 / *I* × *p* = 2,000 × 3600 / 3600 × 1 = **2,000/h** before ADR 0046;
+  with the tags probe *p* is about 1.1 to 1.3 (the probe, plus a releases read on a tag change, a
+  pending tag or the 6-hour slow lane), about 2,200 to 2,600/h;
 - requests charged per hour = *R* × 3600 / *I* × (1 − *h*) × *p′*, where *p′* is the requests of a
   check that finds a change: 1, or 2 when the repository has 100 releases or more (a page holding a
   new release makes the source read the next page): at *h* = 0.9, 2,000 × 0.1 × 2 ≤ **400/h, 8% of
@@ -187,7 +196,8 @@ carries counters (each asset's `download_count`, reactions); if GitHub's ETag fo
 repository with downloads answers 200 on most checks and the hit rate drops while the budget still
 holds (2,000/h at worst). The report's checks by result and the 2xx/304 counts show it; if it happens,
 stop and report before changing the source (ADR needed for the `Source` contract). This is what
-the first live run showed (60%); the follow-up story tracks it.
+the first live run showed (60%); [ADR 0046](../docs/adr/0046-github-release-change-detection.md) (#228)
+answers it with the tags probe, and the re-run is judged on requests charged per check.
 
 ### The watch list
 

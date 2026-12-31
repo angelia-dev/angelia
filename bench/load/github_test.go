@@ -189,6 +189,10 @@ func TestGitHubCountersAndFinish(t *testing.T) {
 	if g.ChargedPerHour != 2151/2.5 {
 		t.Errorf("per hour %v", g.ChargedPerHour)
 	}
+	// ADR 0046: 151 charged (150 2xx, one 403) and 4001 sent over 4000 checks.
+	if g.ChargedPerCheck != 151.0/4000 || g.SentPerCheck != 4001.0/4000 {
+		t.Errorf("per check: charged %v, sent %v", g.ChargedPerCheck, g.SentPerCheck)
+	}
 }
 
 func TestEvaluateGitHub(t *testing.T) {
@@ -203,7 +207,7 @@ func TestEvaluateGitHub(t *testing.T) {
 	}
 	r := base()
 	r.evaluateGitHub(24 * time.Hour)
-	if r.Verdict != "pass" || len(r.Checks) != 5 || len(r.Notes) != 0 {
+	if r.Verdict != "pass" || len(r.Checks) != 7 || len(r.Notes) != 0 {
 		t.Fatalf("verdict %s, checks %+v, notes %v", r.Verdict, r.Checks, r.Notes)
 	}
 	for name, edit := range map[string]func(g *GitHubResult){
@@ -211,6 +215,9 @@ func TestEvaluateGitHub(t *testing.T) {
 		"429":    func(g *GitHubResult) { g.Run.Responses["429"] = 2 },
 		"budget": func(g *GitHubResult) { g.PeakHour = 5000 },
 		"low":    func(g *GitHubResult) { g.RemainingLowWater.Remaining = 0 },
+		// ADR 0046's figures after the first cycle.
+		"charged per check": func(g *GitHubResult) { g.ChargedPerCheck = 0.11 },
+		"sent per check":    func(g *GitHubResult) { g.SentPerCheck = 1.5 },
 	} {
 		r := base()
 		edit(r.GitHub)
@@ -221,7 +228,7 @@ func TestEvaluateGitHub(t *testing.T) {
 	// A low hit rate is information only (maintainer's decision, #64).
 	r = base()
 	r.GitHub.ETagHitRate = 0.6
-	if r.evaluateGitHub(24 * time.Hour); r.Verdict != "pass" || r.Checks[4].Result != "below (information)" {
+	if r.evaluateGitHub(24 * time.Hour); r.Verdict != "pass" || r.Checks[6].Result != "below (information)" {
 		t.Errorf("low hit rate: verdict %s, checks %+v", r.Verdict, r.Checks)
 	}
 	// No window after the first cycle and no /rate_limit: both optional,
