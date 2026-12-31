@@ -19,7 +19,7 @@ How the stories on the [Angelia Roadmap](https://github.com/orgs/angelia-dev/pro
 
 ## Executor
 
-- **Agent**: an agent implements it; Graft decides whether a human must review.
+- **Agent**: an agent implements it; the maintainer reviews it when it touches a path in [CODEOWNERS](../.github/CODEOWNERS) or is large (AGENTS.md, "Review").
 - **Agent + human check**: an agent implements it; the maintainer checks the result (docs that state decisions, benchmarks, external integrations).
 - **Human-led**: security-critical or contract-defining. The agent drafts a design note or ADR first, the human decides, then the agent implements.
 - **Human-only**: accounts, secrets, apps, go/no-go decisions. Agents must not pick it up.

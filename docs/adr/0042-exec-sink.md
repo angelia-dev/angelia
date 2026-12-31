@@ -164,7 +164,8 @@ fast.
 - A longer timeout through an optional `AttemptTimeout` sink hook honoured by the dispatcher
   (D103 option b), if users ask.
 - Stored secrets (`*_ref`) for commands.
-- `internal/sink/exec` should be added to the sensitive paths of `graft.yaml` by the maintainer.
+- ~~`internal/sink/exec` should be added to the sensitive paths of `graft.yaml` by the maintainer.~~ Done in
+  [CODEOWNERS](../../.github/CODEOWNERS) after Graft was removed (#320).
 
 ## Alternatives considered
 
