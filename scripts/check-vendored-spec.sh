@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the vendored spec files are byte-identical to the spec release
 # named in api/SPEC_VERSION (spec proposal 0002, Q11). Needs git and network
-# access to github.com. SPEC_REPO overrides the repository (a URL or a path).
+# access to github.com. SPEC_REPO overrides the repository (a URL or an absolute path).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -15,7 +15,11 @@ fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$version" "$repo" "$tmp/spec"
+# Fetch the tag by its full name: `clone --branch` would prefer a branch called
+# like the tag, which is not a release.
+git init --quiet "$tmp/spec"
+git -C "$tmp/spec" fetch --quiet --depth 1 "$repo" "refs/tags/$version"
+git -C "$tmp/spec" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
 
 # <path here>:<path in the spec repository>, a file or a whole directory.
 pairs=(
@@ -25,6 +29,7 @@ pairs=(
   internal/event/testdata/spec/schemas/release:schemas/release
   internal/event/testdata/spec/examples/valid/release:examples/valid/release
   internal/event/testdata/spec/examples/invalid/release:examples/invalid/release
+  internal/sink/webhook/testdata/angelia-vectors/vectors.json:webhooks/v1/vectors.json
 )
 status=0
 for pair in "${pairs[@]}"; do
