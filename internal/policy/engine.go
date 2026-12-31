@@ -51,8 +51,7 @@ type Release struct {
 // by the registry when the version is uploaded, so that a publisher cannot
 // back-date it. Other kinds (github-tag: the commit or tag date, set by
 // whoever creates the commit; oci: the image's own created field; plugins
-// and unknown kinds) can carry any date. Pending maintainer confirmation
-// (ADR 0012 §6).
+// and unknown kinds) can carry any date. ADR 0012 §6.
 var trustedPublishedAt = map[string]bool{
 	"pypi":           true,
 	"npm":            true,
