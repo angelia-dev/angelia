@@ -1,7 +1,8 @@
 # ADR 0046: The `github-release` source probes the tags listing conditionally and reads the releases listing only when a tag changed, a new tag has no release yet, or 6 hours have passed
 
 - **Status:** Accepted (2026-12-20, maintainer, with the recommended answers to Q1–Q4; step 1 measured on 2026-12-31,
-  [results](../../bench/results/etag-probe-2026-12-31.md): the tags probe stands; the slow lane figure and the benchmark re-run are still to come)
+  [results](../../bench/results/etag-probe-2026-12-31.md): the tags probe stands, and the slow lane costs about 0.07 charged request per hourly check; the benchmark re-run is
+  still to come)
 - **Date:** 2026-12-20
 - **Story:** angelia-dev/angelia#228
 

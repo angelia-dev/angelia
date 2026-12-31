@@ -10,10 +10,10 @@ pipeline, see [docs/operations/release.md](../../docs/operations/release.md)):
 
 ## Before you start
 
-- **The compose files pin `0.3.0`**. The image on the GitHub Container Registry is public:
+- **The compose files pin `0.4.0`**. The image on the GitHub Container Registry is public:
   `docker compose pull` works without a login. Postgres support needs `0.2.0` or newer; the
-  [admin UI](../../docs/admin-ui.md) needs `0.3.0`. Add the digest of the released image once it
-  is published and verified (`cosign verify`, see the release doc), as `0.3.0@sha256:…` on the
+  [admin UI](../../docs/admin-ui.md) needs `0.3.0` or newer. Add the digest of the released image once it
+  is published and verified (`cosign verify`, see the release doc), as `0.4.0@sha256:…` on the
   `image:` line. The first-run guide is [docs/install.md](../../docs/install.md).
 - **Pins are refreshed by hand** until Dependabot covers compose files. Third-party images
   (postgres, busybox, apprise) carry a tag and a `@sha256:` digest. The digest moves with the
@@ -25,7 +25,7 @@ pipeline, see [docs/operations/release.md](../../docs/operations/release.md)):
 ```sh
 cd deploy/compose/sqlite
 # The first admin token, once (see "The first API token" below):
-docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.4.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d
 docker compose ps          # "healthy" after the first probe
 docker compose logs -f angelia
@@ -90,7 +90,7 @@ with an empty token table, stores it as the admin token `bootstrap`.
 ```sh
 cd deploy/compose/full
 printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
-docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.4.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d       # postgres first, then angelia when postgres is healthy
 docker compose ps          # both "healthy" after the first probes
 ```

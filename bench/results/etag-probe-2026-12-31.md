@@ -26,10 +26,24 @@ One repository has no "latest" release (404) and is left out of that row. There 
 | `releases?per_page=10` | 32 | 30 | 28 | 4 |
 | `releases/latest` | 25 | 24 | 23 | 2 |
 
+## Round 3: `releases?per_page=100` six hours after round 1
+
+Run at 14:56 UTC with round 1's ETags. No error. Tags were not measured again.
+
+| Answer | All | Popular | Active | Quiet | Smaller |
+|---|---|---|---|---|---|
+| 200 | **43%** | 56% | 36% | 40% | 40% |
+| 304 | 57% | 44% | 64% | 60% | 60% |
+
+Of the 43 answers 200, 39 changed only in download counters or reactions, 3 had a new release and 1 had another
+change with no new release.
+
 ## Conclusion
 
 - The cause assumed in #228 is confirmed: asset download counters, and to a lesser degree reactions, change the
   ETag of a listing that has no new release.
 - `releases?per_page=10` reaches 68%, below the 90% at which the ADR would have chosen option B. The tags probe
   stands.
-- Round 3 (`releases?per_page=100` six hours after round 1) measures the slow lane. It is not in this file yet.
+- The slow lane reads the releases every 6 hours and is charged 43% of the time: about 0.07 charged request per check
+  for a watch checked every hour (0.43 / 6), before tag changes and pending releases. That leaves room under the
+  ADR's target of 0.10. The benchmark re-run measures the whole.

@@ -22,6 +22,19 @@ These work without a token: `/healthz`, `/readyz` and `/metrics` (on the listen 
 `angelia token create --local`, `angelia version`, and push delivery configured from the watch file. To change what
 is watched, edit the watch file and restart the process, or use the API with a token.
 
+**New in 0.4.0** (since v0.3.0):
+
+- GitHub release watches spend far fewer API requests: each check asks for the repository's tags with a conditional
+  request, and reads the releases only when the tags changed, or every 6 hours
+  ([ADR 0046](adr/0046-github-release-change-detection.md));
+- [`metrics.listen`](operations/metrics.md#separate-listen-address) serves `/metrics` on its own address;
+- failed authentications are throttled (`429`), with
+  [`http.trusted_proxies`](configuration.md#failed-authentications-and-trusted-proxies) for an instance behind a reverse proxy;
+- [`api.max_watches`](configuration.md#watch-limit) caps the number of watches (1000 by default);
+- `angelia restore` warns about the tokens and sessions a backup brings back, and `--revoke-sessions` ends the sessions
+  ([backup guide](operations/backup.md));
+- a new SQLite database is created `0600`, and `serve` warns when an existing one is readable by others.
+
 **New in 0.3.0** (since v0.2.0):
 
 - the [admin UI](admin-ui.md), embedded in the binary, with GitHub or generic OIDC sign-in, roles, and a configure
@@ -42,11 +55,19 @@ commands, and the Postgres store (`postgres://` DSN) with the `full/` compose st
 
 ### Upgrading from 0.3.0
 
+There is no database migration. Take a backup first all the same.
+
+- **Remove the new keys if you roll back.** 0.3.0 refuses `api.max_watches`, `metrics.listen` and
+  `http.trusted_proxies` as unknown.
+- **Set `http.trusted_proxies` if Angelia runs behind a reverse proxy.** After 20 failed authentications in a minute, a
+  client gets `429` for its further failures. Without the key, all clients behind the proxy share one count. Valid
+  credentials are never refused. See [Trusted proxies](configuration.md#failed-authentications-and-trusted-proxies).
+- **Check the SQLite file's mode.** `serve` logs a warning when group or others can read it; fix it with
+  `chmod 600 angelia.db*`.
 - **A watch limit applies.** `api.max_watches` is new and defaults to **1000**. An instance that already has
   more watches keeps running all of them and can still update them, but cannot create another through the API
   (`409 watch-limit-reached`). Set `api.max_watches` higher, or to `0` for no cap, before you upgrade if you
-  need to create more. See [Watch limit](configuration.md#watch-limit). Older releases refuse the key as unknown,
-  so remove it if you roll back.
+  need to create more. See [Watch limit](configuration.md#watch-limit).
 
 ### Upgrading from 0.2.0
 
@@ -69,7 +90,7 @@ Each [GitHub release](https://github.com/angelia-dev/angelia/releases) has one a
 `checksums.txt`, its cosign bundle `checksums.txt.sigstore.json`, and SBOMs. The binary is static: nothing else to install.
 
 ```sh
-TAG=v0.3.0
+TAG=v0.4.0
 VERSION=${TAG#v}
 BASE=https://github.com/angelia-dev/angelia/releases/download/$TAG
 curl -fsSLO "$BASE/angelia_${VERSION}_linux_amd64.tar.gz"
@@ -219,7 +240,7 @@ volume (`sqlite/`), and a stack with Postgres (`full/`).
 cd deploy/compose/sqlite
 # The first admin token (section 4), made once with the image itself. The container user is uid 65532,
 # not you, so it must be able to read the file: a mode of 0644 is accepted with a warning in the log.
-docker run --rm ghcr.io/angelia-dev/angelia:0.3.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.4.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d
 docker compose ps                 # "healthy" after the first probe
 ```
@@ -234,7 +255,7 @@ export it before `docker compose up`.
 Notes:
 
 - The image is public: pulling it needs no login.
-- The compose files pin `0.3.0`. Postgres needs `0.2.0` or newer, the admin UI `0.3.0`.
+- The compose files pin `0.4.0`. Postgres needs `0.2.0` or newer, the admin UI `0.3.0`.
 - To verify the image, see [operations/release.md](operations/release.md#verify-a-release); for production, deploy by
   digest after verifying it.
 - The port is published on `127.0.0.1` only. Put a reverse proxy in front before you expose it.
