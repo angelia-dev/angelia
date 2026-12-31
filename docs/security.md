@@ -206,7 +206,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | T | Release data injects into the command | event data only on stdin, never in `argv` or env ([D102](adr/0042-exec-sink.md)); docs tell hook authors stdin is untrusted ([exec.md](exec.md#security-model)) | a hook that passes stdin fields to a shell is the hook author's bug | mitigated (documented) |
 | I | The command reads Angelia's secrets | clean environment, never `ANGELIA_*`; non-dumpable process on Linux | the command runs as the Angelia user and can read the database and key file; nothing on macOS | accepted (documented) |
 | D | Runaway or forking command | timeout ≤ 12 s, process-group `SIGTERM`/`SIGKILL`, output capped at 64 KiB, `max_concurrent` ([D103](adr/0042-exec-sink.md)) | a child that calls `setsid` escapes | accepted |
-| — | Reviews of changes to the exec sink are not routed to the maintainer | — | `internal/sink/exec/**` is not in `graft.yaml`'s sensitive paths ([ADR 0042, Open questions](adr/0042-exec-sink.md)) | follow-up 3 |
+| — | Reviews of changes to the exec sink are not routed to the maintainer | `/internal/sink/exec/` is listed in [CODEOWNERS](../.github/CODEOWNERS) | review is requested, not enforced (see §4.10) | mitigated |
 
 ### 4.6 REST API, SSE and MCP (TB5)
 
@@ -260,7 +260,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 |---|---|---|---|---|
 | T | Tampered binaries or image | keyless cosign signatures, SBOMs, SLSA provenance; tags protected; drafts published by hand ([operations/release.md](operations/release.md)) | users must verify; the docs give the commands | mitigated |
 | T | Compromised dependency or action | actions pinned by SHA, Renovate with a 14-day minimum release age, `govulncheck` and CodeQL in CI, read-only default workflow permissions (`.github/workflows/ci.yml`, `renovate.json`) | a malicious release older than 14 days | mitigated |
-| E | A sensitive change merges without the maintainer | Graft routes `sensitive_paths` to a human ([graft.yaml](../graft.yaml)) | `internal/api/auth/**` matches nothing (auth is `internal/api/auth.go` and `internal/apitoken/`); `internal/webauth/**` and `internal/sink/exec/**` are not listed | follow-up 3 |
+| E | A sensitive change merges without the maintainer | [CODEOWNERS](../.github/CODEOWNERS) lists the sensitive paths (secrets, netguard, plugin host, auth, webauth, web UI, webhook and exec sinks, migrations, `api/`, CI, release and deploy files); AGENTS.md requires the maintainer for them; `main` takes changes only through pull requests with **CI OK** green (ruleset `protect-main`) | code-owner review is not enforced: agent PRs are opened with the maintainer's account, and GitHub does not let an author approve their own PR; merges rely on the maintainer's go-ahead | accepted |
 | S | A test identity provider is used in production | `internal/e2e/fakeidp` is a test-only OIDC provider that approves anyone; `./cmd/angelia` does not import it | never point a real instance at it | accepted |
 | — | OpenSSF practices | Scorecard workflow ([operations/release.md](operations/release.md#openssf-scorecard)) | Best Practices badge not done | [#231](https://github.com/angelia-dev/angelia/issues/231) |
 
@@ -289,10 +289,9 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
 2. **Trusted-proxy setting, then failed-auth throttling.** Add a setting for which proxies' `X-Forwarded-For`
    to trust; then a per-client limit on `401`s and, optionally, the global cap on concurrent token lookups
    left open in [ADR 0030 T11](adr/0030-api-tokens.md) (question 7).
-3. **Fix `graft.yaml` sensitive paths.** Replace `internal/api/auth/**` (matches nothing) with
-   `internal/api/auth.go` and `internal/apitoken/**`, and add `internal/webauth/**` and
-   `internal/sink/exec/**` (ADR 0042 open question) and `internal/webui/**`. Needs the maintainer: AGENTS.md forbids agents to edit
-   `graft.yaml` unless an issue asks.
+3. **Sensitive-path review.** Done: [CODEOWNERS](../.github/CODEOWNERS) replaces the former `graft.yaml`
+   list (removed in #320) and fixes its gaps (`internal/api/auth.go`, `internal/apitoken/`, `internal/webauth/`,
+   `internal/webui/`, `internal/sink/exec/`). Enforcing code-owner review needs a second reviewer account.
 4. **Database file mode.** ✅ Done ([#323](https://github.com/angelia-dev/angelia/issues/323)): the SQLite file
    (and its `-wal`/`-shm`) is created `0600`, `serve` warns at start when it is readable by group or others,
    and the expected mode is documented beside the key-file rules.
