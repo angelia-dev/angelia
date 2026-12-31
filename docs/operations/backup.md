@@ -52,14 +52,14 @@ restored rows ([Rotating the key](../configuration.md#rotating-the-key)).
 A restore brings the database back as it was when the snapshot was taken. **API tokens and Admin UI
 sessions revoked since then are active again**, including one you revoked because it leaked. After a
 successful restore, `angelia restore` prints how many active API tokens and UI sessions the restored
-database holds, with this warning. Expired sessions and sessions past `ui.session.idle_timeout` are not
-counted.
+database holds, with this warning. Expired sessions and sessions past `ui.session.idle_timeout` or
+`ui.session.max_lifetime` are not counted.
 
 1. Keep `angelia serve` stopped and restore with `--revoke-sessions`, which ends every UI session in the
    restored database. Users sign in again. If you already restored without it, run the same command again
    with `--force --revoke-sessions` before you start `serve`.
-2. Start `angelia serve`, if possible before it is reachable by others, since the restored tokens work
-   as soon as it runs.
+2. Start `angelia serve` where others can't reach it yet (for example bound to localhost) until you have
+   revoked the tokens: restored tokens work as soon as it runs.
 3. List the tokens with `angelia token list` (with an `admin` token) and revoke those you had revoked, or
    no longer trust, with `angelia token revoke ID|NAME`. Tokens created after the snapshot are gone:
    create them again.

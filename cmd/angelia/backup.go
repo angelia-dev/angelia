@@ -104,7 +104,7 @@ func reportCredentials(cmd *cobra.Command, path string, revokeSessions bool) err
 	now := time.Now()
 	// As the api role judges an idle session.
 	idleSince := now.Add(-(cfg.UI.Session.IdleTimeout + webauth.IdleSlack))
-	c, err := sqlite.ActiveCredentials(cmd.Context(), path, now, idleSince)
+	c, err := sqlite.ActiveCredentials(cmd.Context(), path, now, idleSince, now.Add(-cfg.UI.Session.MaxLifetime))
 	if err != nil {
 		return fmt.Errorf("restore: the database is restored, but its tokens and sessions could not be read: %w", err)
 	}

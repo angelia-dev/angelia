@@ -7,26 +7,22 @@ import (
 	"fmt"
 	"os"
 	"time"
-
-	"github.com/angelia-dev/angelia/internal/store"
 )
 
 // The credentials of a database file, for `angelia restore` (issue #324).
 // Neither function creates or migrates the file: the next `serve` does.
 
-// credentialPage is the page size of the reads below.
-const credentialPage = 500
-
 // Credentials counts the credentials of a database that still work.
 type Credentials struct {
-	Tokens   int // API tokens neither revoked nor expired
-	Sessions int // UI sessions neither revoked, expired nor idle
+	Tokens   int64 // API tokens neither revoked nor expired
+	Sessions int64 // UI sessions neither revoked, expired nor idle
 }
 
 // ActiveCredentials counts the API tokens and UI sessions of the database
-// file at path that are active at now; a session last seen at or before
-// idleSince is idle. A file older than these tables holds none.
-func ActiveCredentials(ctx context.Context, path string, now, idleSince time.Time) (Credentials, error) {
+// file at path that are active at now. A session last seen at or before
+// idleSince is idle, and one created at or before createdSince is past the
+// maximum lifetime. A file older than these tables holds none.
+func ActiveCredentials(ctx context.Context, path string, now, idleSince, createdSince time.Time) (Credentials, error) {
 	var c Credentials
 	s, err := openExisting(path)
 	if err != nil {
@@ -35,38 +31,30 @@ func ActiveCredentials(ctx context.Context, path string, now, idleSince time.Tim
 	defer func() { _ = s.Close() }()
 
 	ok, err := s.hasTable(ctx, "api_token")
-	for after := ""; ok && err == nil; {
-		var page []store.APIToken
-		page, err = s.ListAPITokens(ctx, after, credentialPage, false)
-		for _, t := range page {
-			after = t.ID
-			if t.ExpiresAt == nil || t.ExpiresAt.After(now) {
-				c.Tokens++
-			}
-		}
-		ok = len(page) == credentialPage
-	}
 	if err != nil {
 		return c, err
 	}
-
-	ok, err = s.hasTable(ctx, "ui_session")
-	for after := ""; ok && err == nil; {
-		var page []store.UISession
-		page, err = s.ListUISessions(ctx, store.UISessionQuery{AfterID: after, Limit: credentialPage, Now: now, IdleSince: idleSince})
-		for _, u := range page {
-			after = u.ID
+	if ok {
+		if c.Tokens, err = s.q.CountUsableAPITokens(ctx, millis(now)); err != nil {
+			return c, wrap(err, "count usable api tokens", "")
 		}
-		c.Sessions += len(page)
-		ok = len(page) == credentialPage
 	}
-	return c, err
+	ok, err = s.hasTable(ctx, "ui_session")
+	if err != nil {
+		return c, err
+	}
+	if ok {
+		c.Sessions, err = s.q.CountUsableUISessions(ctx, CountUsableUISessionsParams{
+			Now: millis(now), IdleSince: millis(idleSince), CreatedSince: millis(createdSince),
+		})
+	}
+	return c, wrap(err, "count usable ui sessions", "")
 }
 
 // RevokeAllUISessions revokes, at at and by by, every UI session of the
 // database file at path that is not revoked yet, the expired and idle ones
-// included: a longer idle timeout would bring an idle one back. API tokens
-// are not touched.
+// included: a longer idle timeout would bring an idle one back. It is one
+// statement, so all of them end or none. API tokens are not touched.
 func RevokeAllUISessions(ctx context.Context, path string, at time.Time, by string) error {
 	s, err := openExisting(path)
 	if err != nil {
@@ -75,21 +63,10 @@ func RevokeAllUISessions(ctx context.Context, path string, at time.Time, by stri
 	defer func() { _ = s.Close() }()
 
 	ok, err := s.hasTable(ctx, "ui_session")
-	for after := ""; ok && err == nil; {
-		var page []store.UISession
-		page, err = s.ListUISessions(ctx, store.UISessionQuery{AfterID: after, Limit: credentialPage, IncludeEnded: true})
-		for _, u := range page {
-			after = u.ID
-			if u.RevokedAt != nil {
-				continue
-			}
-			if _, err := s.RevokeUISession(ctx, u.ID, at, by); err != nil {
-				return err
-			}
-		}
-		ok = len(page) == credentialPage
+	if err != nil || !ok {
+		return err
 	}
-	return err
+	return wrap(s.q.RevokeAllUISessions(ctx, RevokeAllUISessionsParams{RevokedAt: millis(at), RevokedBy: by}), "revoke all ui sessions", "")
 }
 
 // openExisting opens the database file at path read-write, without creating

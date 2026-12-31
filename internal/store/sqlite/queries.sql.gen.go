@@ -264,6 +264,40 @@ func (q *Queries) CountSecretsByKeyID(ctx context.Context) ([]CountSecretsByKeyI
 	return items, nil
 }
 
+const countUsableAPITokens = `-- name: CountUsableAPITokens :one
+
+SELECT count(*) FROM api_token
+WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CAST(?1 AS INTEGER))
+`
+
+// `angelia restore` (issue #324). These name only the columns they need, so
+// that they also run on an older snapshot, which restore does not migrate.
+func (q *Queries) CountUsableAPITokens(ctx context.Context, now int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUsableAPITokens, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsableUISessions = `-- name: CountUsableUISessions :one
+SELECT count(*) FROM ui_session
+WHERE revoked_at IS NULL AND expires_at > ?1
+  AND last_seen_at > ?2 AND created_at > ?3
+`
+
+type CountUsableUISessionsParams struct {
+	Now          int64
+	IdleSince    int64
+	CreatedSince int64
+}
+
+func (q *Queries) CountUsableUISessions(ctx context.Context, arg CountUsableUISessionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUsableUISessions, arg.Now, arg.IdleSince, arg.CreatedSince)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAPIToken = `-- name: CreateAPIToken :exec
 
 INSERT INTO api_token (id, name, scope, hash, created_at, created_by, expires_at, last_used_at, revoked_at, revoked_by)
@@ -2886,6 +2920,21 @@ func (q *Queries) RevokeAPIToken(ctx context.Context, arg RevokeAPITokenParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const revokeAllUISessions = `-- name: RevokeAllUISessions :exec
+UPDATE ui_session SET revoked_at = CAST(?1 AS INTEGER), revoked_by = CAST(?2 AS TEXT)
+WHERE revoked_at IS NULL
+`
+
+type RevokeAllUISessionsParams struct {
+	RevokedAt int64
+	RevokedBy string
+}
+
+func (q *Queries) RevokeAllUISessions(ctx context.Context, arg RevokeAllUISessionsParams) error {
+	_, err := q.db.ExecContext(ctx, revokeAllUISessions, arg.RevokedAt, arg.RevokedBy)
+	return err
 }
 
 const revokeUISession = `-- name: RevokeUISession :execrows
