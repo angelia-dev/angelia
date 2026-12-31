@@ -147,6 +147,9 @@ const (
 	// maxPending bounds the pending set, and so the cursor, for a repository
 	// that pushes many tags without releases. The oldest entries go first.
 	maxPending = 100
+	// maxPendingName is the longest tag name kept pending, in bytes; a longer
+	// one is left to the slow lane, so the cursor stays bounded.
+	maxPendingName = 256
 )
 
 // cursor is the JSON kept in FetchState.Cursor. A bare decimal number (the
@@ -236,7 +239,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	probe, err := s.fetchTags(ctx, owner, name, tagsV)
 	switch {
 	case err != nil:
-		if ctx.Err() != nil || rateLimited(err) {
+		if ctx.Err() != nil || stopAfterProbe(err) {
 			return source.Result{}, fmt.Errorf("github-release %s: tags: %w", repoRef, err)
 		}
 		read = true // failed or 404: the releases read decides
@@ -252,17 +255,24 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 		}
 		state.ETag, state.LastModified = probe.Validators.ETag, probe.Validators.LastModified
 		next.Tags = make([]uint64, 0, min(len(tags), tagsPageSize))
+		names := make(map[string]bool, len(tags))
 		for _, tg := range tags[:min(len(tags), tagsPageSize)] {
 			h := hashTag(tg.Name)
+			names[tg.Name] = true
 			// With no previous probe, no tag is new: the first check marks
 			// none pending.
-			if cur.Tags != nil && tg.Name != "" && !slices.Contains(cur.Tags, h) {
+			if cur.Tags != nil && tg.Name != "" && len(tg.Name) <= maxPendingName && !slices.Contains(cur.Tags, h) {
 				newTags = append(newTags, tg.Name)
 			}
 			next.Tags = append(next.Tags, h)
 		}
 		slices.Sort(next.Tags)
 		next.Tags = slices.Compact(next.Tags)
+		if len(tags) < tagsPageSize {
+			// The page is the whole listing: a pending tag missing from it
+			// was deleted and stops calling for releases reads.
+			maps.DeleteFunc(next.Pending, func(tg string, _ int64) bool { return !names[tg] })
+		}
 	}
 	maps.DeleteFunc(next.Pending, func(_ string, at int64) bool { return due(now, at, pendingWindow) })
 	full := due(now, cur.FullAt, fullRescanEvery)
@@ -313,12 +323,21 @@ func trimPending(p map[string]int64) {
 	}
 }
 
-// rateLimited reports whether err is GitHub refusing for its rate limit: a
-// 429, or any status with a reset time. Sending the releases read after it
-// would only spend more of the budget.
-func rateLimited(err error) bool {
+// stopAfterProbe reports whether a failed probe ends the check without the
+// releases read: GitHub refusing for its rate limit (a 429, a 403 — a
+// secondary limit may carry no header — or any status with a reset time) or
+// the token (401). The releases read would meet the same answer and only
+// spend more of the budget.
+func stopAfterProbe(err error) bool {
 	var se *netguard.StatusError
-	return errors.As(err, &se) && (se.StatusCode == http.StatusTooManyRequests || !se.RetryAt.IsZero())
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.StatusCode {
+	case http.StatusTooManyRequests, http.StatusForbidden, http.StatusUnauthorized:
+		return true
+	}
+	return !se.RetryAt.IsZero()
 }
 
 // releasesRead is the outcome of one read of the releases listing.

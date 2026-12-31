@@ -67,6 +67,8 @@ type fakeUpstream struct {
 	reqs      []reqRecord
 	failWith  int
 	tagsFail  int    // status for the tags listing only
+	relFail   int    // status for the releases listing only
+	noHeaders bool   // send a failure status without Retry-After
 	tagsBody  string // raw body for the tags listing (200), if set
 }
 
@@ -202,9 +204,12 @@ func (f *fakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rec.Tags && f.tagsFail != 0 {
 		fail = f.tagsFail
 	}
+	if !rec.Tags && f.relFail != 0 {
+		fail = f.relFail
+	}
 	if fail != 0 {
 		finish(fail)
-		if fail == http.StatusTooManyRequests {
+		if fail == http.StatusTooManyRequests && !f.noHeaders {
 			w.Header().Set("Retry-After", "60")
 		}
 		http.Error(w, "boom", fail)

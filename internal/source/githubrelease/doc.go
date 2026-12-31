@@ -32,8 +32,8 @@
 //   - the daily full rescan is due (below);
 //   - there is no tags ETag yet, or the probe failed or answered 404.
 //
-// A rate-limited probe (429, or a status with a reset time) is returned as
-// is, without the releases read. List returns NotModified when the probe
+// A probe refused for the rate limit or the token (429, 403, 401, or any
+// status with a reset time) is returned as is, without the releases read. List returns NotModified when the probe
 // answered 304 and nothing above holds, or when the releases read answered
 // 304. Later pages are fetched without validators.
 //
@@ -46,8 +46,12 @@
 // max_id is the highest release id seen and full_at the time of the last full
 // scan; rel_etag and rel_at are the releases page-1 ETag and the time of the
 // last releases read; tags holds a 64-bit FNV-1a hash of each name on page 1
-// of the tags listing (at most 100); pending maps a pending tag to the time it
-// was first seen (at most 100, the oldest dropped first). A cursor without
+// of the tags listing (at most 100, about 2 KB of JSON); pending maps a
+// pending tag to the time it was first seen (at most 100, the oldest dropped
+// first; names over 256 bytes are left to the slow lane). When the probe's
+// page holds fewer than 100 tags it is the whole listing, and a pending tag
+// missing from it (deleted) leaves the set. A new target's first check marks
+// no tag pending: with no previous probe, no tag can be told new. A cursor without
 // tags and rel_at, written before ADR 0046 (a bare decimal number is read as
 // max_id), has the releases ETag in FetchState.ETag: the first check moves it
 // to rel_etag, sends the probe without validators, and marks no tag pending.

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -395,19 +396,152 @@ func TestFailedProbeReadsReleases(t *testing.T) {
 	}
 }
 
-// A rate-limited probe is returned as is: no releases request after it.
+// A probe refused for the rate limit or the token is returned as is: no
+// releases request after it. A secondary-limit 403 may carry no header.
 func TestRateLimitedProbeStops(t *testing.T) {
+	for name, c := range map[string]struct {
+		status    int
+		noHeaders bool
+	}{
+		"429":            {http.StatusTooManyRequests, false},
+		"429 no headers": {http.StatusTooManyRequests, true},
+		"403 no headers": {http.StatusForbidden, true},
+		"401":            {http.StatusUnauthorized, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, "")
+			s := newClockSource(t, f)
+			first := s.check(t, f, 0, source.FetchState{})
+			f.tagsFail, f.noHeaders = c.status, c.noHeaders
+			f.reset()
+			_, err := s.List(t.Context(), valid, first.State)
+			if err == nil || !strings.Contains(err.Error(), "tags") || strings.Contains(err.Error(), secretToken) {
+				t.Errorf("err = %v", err)
+			}
+			if len(f.records()) != 0 {
+				t.Errorf("releases requests after a %d: %+v", c.status, f.records())
+			}
+		})
+	}
+}
+
+// A deleted tag stops forcing releases reads: when the probe's page holds
+// fewer than 100 tags it is the whole listing, and a pending tag missing
+// from it leaves the set.
+func TestDeletedPendingTagLeaves(t *testing.T) {
 	f := newFake(t, "")
 	s := newClockSource(t, f)
-	first := s.check(t, f, 0, source.FetchState{})
-	f.tagsFail = http.StatusTooManyRequests
-	f.reset()
-	_, err := s.List(t.Context(), valid, first.State)
-	if err == nil || !strings.Contains(err.Error(), "tags") || strings.Contains(err.Error(), secretToken) {
-		t.Errorf("err = %v", err)
+	st := s.check(t, f, 0, source.FetchState{}).State
+	f.addTag("v3.0.0", false)
+	st = s.check(t, f, time.Hour, st).State
+	if c := readCursor(t, st); len(c.Pending) != 1 {
+		t.Fatalf("pending = %v", c.Pending)
 	}
+	f.mu.Lock()
+	f.tags = f.tags[1:] // v3.0.0 deleted
+	f.mu.Unlock()
+	st = s.check(t, f, time.Hour, st).State
+	if c := readCursor(t, st); len(c.Pending) != 0 {
+		t.Fatalf("pending = %v after the tag was deleted", c.Pending)
+	}
+	s.check(t, f, time.Hour, st)
 	if len(f.records()) != 0 {
-		t.Errorf("releases requests after a 429: %+v", f.records())
+		t.Errorf("releases requests %+v after the pending tag was deleted", f.records())
+	}
+}
+
+// On a full page (100 tags) the listing may go on: a pending tag missing
+// from page 1 stays pending.
+func TestPendingKeptWhenTagsPageIsFull(t *testing.T) {
+	f := newFake(t, "")
+	for i := range 120 {
+		f.addTag(fmt.Sprintf("v1.0.%d", 100+i), true)
+	}
+	s := newClockSource(t, f)
+	st := s.check(t, f, 0, source.FetchState{}).State
+	f.addTag("v3.0.0", false)
+	st = s.check(t, f, time.Hour, st).State
+	f.addTag("v3.0.1", false)
+	f.mu.Lock()
+	f.tags = append(slices.DeleteFunc(f.tags, func(n string) bool { return n == "v3.0.0" }), "v3.0.0") // moved below page 1
+	f.mu.Unlock()
+	st = s.check(t, f, time.Hour, st).State
+	if c := readCursor(t, st); c.Pending["v3.0.0"] == 0 || c.Pending["v3.0.1"] == 0 {
+		t.Errorf("pending = %v, want both kept", c.Pending)
+	}
+}
+
+// A tag name over 256 bytes is not kept pending (the slow lane covers it).
+func TestLongTagNameNotPending(t *testing.T) {
+	f := newFake(t, "")
+	s := newClockSource(t, f)
+	st := s.check(t, f, 0, source.FetchState{}).State
+	f.addTag(strings.Repeat("v", 257), false)
+	f.addTag(strings.Repeat("w", 256), false)
+	st = s.check(t, f, time.Hour, st).State
+	if c := readCursor(t, st); len(c.Pending) != 1 || c.Pending[strings.Repeat("w", 256)] == 0 {
+		t.Errorf("pending = %v, want only the 256-byte name", c.Pending)
+	}
+}
+
+// A releases read that fails after a probe 200 is an error, and the state is
+// not advanced: the next check from the old state probes 200 again and still
+// emits the release or marks the tag pending.
+func TestReleasesFailureAfterProbeKeepsOldState(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			f := newFake(t, "")
+			s := newClockSource(t, f)
+			first := s.check(t, f, 0, source.FetchState{})
+			f.add(t)
+			f.addTag("v3.0.0", false)
+			f.relFail = status
+			f.reset()
+			s.now = s.now.Add(time.Hour)
+			if _, err := s.List(t.Context(), valid, first.State); err == nil {
+				t.Fatal("releases failure: want an error")
+			}
+			f.relFail = 0
+			res := s.check(t, f, time.Minute, first.State)
+			if tr := f.tagRecords(); len(tr) != 1 || tr[0].Status != http.StatusOK {
+				t.Fatalf("retry probe %+v, want 200", tr)
+			}
+			if versionsByRaw(res.Versions)["v2.1.0"].Raw == "" {
+				t.Errorf("retry: %+v, want v2.1.0", res)
+			}
+			if c := readCursor(t, res.State); c.Pending["v3.0.0"] == 0 {
+				t.Errorf("pending = %v, want v3.0.0", c.Pending)
+			}
+		})
+	}
+}
+
+// A pending tag whose release sits below page 1 of the releases listing (an
+// old commit, created_at order) is not decoded by the incremental read: it
+// stays pending, and the daily rescan emits it and clears it.
+func TestPendingReleaseBelowPageOneFoundByRescan(t *testing.T) {
+	f := newFake(t, "")
+	s := newClockSource(t, f, githubrelease.WithPageSize(2))
+	st := s.check(t, f, 0, source.FetchState{}).State
+	f.addTag("v1.0.1", false)
+	f.mu.Lock()
+	// Created for an old commit: listed after v1.0.0's neighbours, page 3.
+	f.releases = slices.Insert(f.releases, 4, json.RawMessage(release(108, "v1.0.1", false, false)))
+	f.rev++
+	f.mu.Unlock()
+	r1 := s.check(t, f, time.Hour, st)
+	if _, ok := versionsByRaw(r1.Versions)["v1.0.1"]; ok {
+		t.Fatal("found on the incremental read; the fixture should hide it below page 1")
+	}
+	if c := readCursor(t, r1.State); c.Pending["v1.0.1"] == 0 {
+		t.Fatalf("pending = %v, want v1.0.1", c.Pending)
+	}
+	r2 := s.check(t, f, 23*time.Hour, r1.State) // 24 h after the first full scan
+	if versionsByRaw(r2.Versions)["v1.0.1"].Raw == "" {
+		t.Errorf("rescan: %+v, want v1.0.1", r2)
+	}
+	if c := readCursor(t, r2.State); len(c.Pending) != 0 {
+		t.Errorf("pending = %v after the rescan", c.Pending)
 	}
 }
 
