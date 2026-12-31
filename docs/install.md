@@ -40,6 +40,14 @@ is watched, edit the watch file and restart the process, or use the API with a t
 **In 0.2.0:** the pull API (consumers), the MCP server (`angelia mcp` and `/mcp`), API tokens and the `angelia token`
 commands, and the Postgres store (`postgres://` DSN) with the `full/` compose stack.
 
+### Upgrading from 0.3.0
+
+- **A watch limit applies.** `api.max_watches` is new and defaults to **1000**. An instance that already has
+  more watches keeps running all of them and can still update them, but cannot create another through the API
+  (`409 watch-limit-reached`). Set `api.max_watches` higher, or to `0` for no cap, before you upgrade if you
+  need to create more. See [Watch limit](configuration.md#watch-limit). Older releases refuse the key as unknown,
+  so remove it if you roll back.
+
 ### Upgrading from 0.2.0
 
 1. **Take a backup first.** On SQLite, `angelia backup` (new in 0.3.0, see [operations/backup.md](operations/backup.md));

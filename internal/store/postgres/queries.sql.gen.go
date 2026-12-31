@@ -295,6 +295,18 @@ func (q *Queries) CountSecretsByKeyID(ctx context.Context) ([]CountSecretsByKeyI
 	return items, nil
 }
 
+const countWatches = `-- name: CountWatches :one
+SELECT count(*) FROM watch
+`
+
+// NULLS FIRST: SQLite sorts NULL names first, Postgres last by default.
+func (q *Queries) CountWatches(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWatches)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAPIToken = `-- name: CreateAPIToken :exec
 
 INSERT INTO api_token (id, name, scope, hash, created_at, created_by, expires_at, last_used_at, revoked_at, revoked_by)
@@ -2491,7 +2503,6 @@ const listWatchesManagedBy = `-- name: ListWatchesManagedBy :many
 SELECT id, target_id, policy_json, labels_json, baseline_done, name, managed_by, interval_ms FROM watch WHERE managed_by = $1 ORDER BY name NULLS FIRST
 `
 
-// NULLS FIRST: SQLite sorts NULL names first, Postgres last by default.
 func (q *Queries) ListWatchesManagedBy(ctx context.Context, managedBy string) ([]Watch, error) {
 	rows, err := q.db.QueryContext(ctx, listWatchesManagedBy, managedBy)
 	if err != nil {

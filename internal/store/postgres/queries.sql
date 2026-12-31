@@ -43,6 +43,9 @@ UPDATE watch SET target_id = $1, policy_json = $2, labels_json = $3, interval_ms
 UPDATE watch SET baseline_done = false WHERE id = $1;
 
 -- NULLS FIRST: SQLite sorts NULL names first, Postgres last by default.
+-- name: CountWatches :one
+SELECT count(*) FROM watch;
+
 -- name: ListWatchesManagedBy :many
 SELECT * FROM watch WHERE managed_by = $1 ORDER BY name NULLS FIRST;
 

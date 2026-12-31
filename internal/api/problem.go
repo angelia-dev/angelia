@@ -23,6 +23,7 @@ const (
 	SlugCrossOwnerReference  = "cross-owner-reference"
 	SlugSinkInUse            = "sink-in-use"
 	SlugSecretInUse          = "secret-in-use"
+	SlugWatchLimitReached    = "watch-limit-reached"
 	SlugSecretsKeyMissing    = "secrets-key-missing"
 	SlugSecretHostBinding    = "secret-host-binding-required"
 	SlugNotReplayable        = "not-replayable"
@@ -50,6 +51,7 @@ var problemKinds = map[string]struct {
 	SlugCrossOwnerReference:  {http.StatusConflict, "Cross-owner reference"},
 	SlugSinkInUse:            {http.StatusConflict, "Sink in use"},
 	SlugSecretInUse:          {http.StatusConflict, "Secret in use"},
+	SlugWatchLimitReached:    {http.StatusConflict, "Watch limit reached"},
 	SlugSecretsKeyMissing:    {http.StatusUnprocessableEntity, "Secrets key missing"},
 	SlugSecretHostBinding:    {http.StatusUnprocessableEntity, "Secret host binding required"},
 	SlugNotReplayable:        {http.StatusConflict, "Not replayable"},
