@@ -64,7 +64,7 @@ check anyway, that watch is skipped for the check with an `ERROR` log and emits 
 
 ### `cooldown`
 
-- **Pending maintainer confirmation** (ADR 0012 §6). The age of a version counts from the time
+- The rule is ADR 0012 §6. The age of a version counts from the time
   Angelia first saw it (`detected_at`), except for source kinds whose publish date is assigned by the
   registry at upload, which the publisher cannot back-date: `pypi`, `npm`, `crates` and
   `github-release`. For those, it counts from the upstream **publish date** when the source gives

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Angelia API
-  version: 0.19.0
+  version: 0.20.0
   summary: REST API of Angelia, the self-hosted release event bus.
   description: |
     REST API of an Angelia instance: manage watches, sinks and subscriptions, read the
@@ -2182,6 +2182,7 @@ components:
       schema:
         type: string
         enum: [created, updated, unchanged, deleted]
+        x-angelia-open-enum: true
       example: unchanged
     Location:
       description: The URL of the created resource.
@@ -2215,6 +2216,7 @@ components:
       schema:
         type: string
         enum: ['*']
+        x-angelia-open-enum: false
       example: '*'
     EventOrder:
       name: order
@@ -2223,6 +2225,7 @@ components:
       schema:
         type: string
         enum: [asc, desc]
+        x-angelia-open-enum: false
         default: asc
       example: desc
     Before:
@@ -2635,6 +2638,7 @@ components:
         `POST /v1/adoptions`, which makes it `api`.
       type: string
       enum: [api, file]
+      x-angelia-open-enum: true
     ShortEventType:
       description: |
         An event type without the `dev.angelia.` prefix and the `.v<major>` suffix. The enum lists
@@ -2644,13 +2648,16 @@ components:
         older version does not know: clients must accept it.
       type: string
       enum: [release.published, release.yanked, release.prerelease]
+      x-angelia-open-enum: true
     Bump:
       type: string
       enum: [major, minor, patch]
+      x-angelia-open-enum: false
     PrereleaseMode:
       description: '`none`: drop pre-releases. `only`: keep only pre-releases. `include`: keep both.'
       type: string
       enum: [none, only, include]
+      x-angelia-open-enum: true
 
     WatchWrite:
       description: |
@@ -2931,6 +2938,7 @@ components:
         `seq` (`0` on a log that was never pruned), so it reads from the oldest event kept.
       type: string
       enum: [latest, earliest]
+      x-angelia-open-enum: false
     ConsumerWrite:
       description: The body of `PUT /v1/consumers/{name}`. Omitted keys take their defaults.
       type: object
@@ -3019,6 +3027,7 @@ components:
       description: The one scope of a token; the scopes are ordered `read` < `write` < `admin`.
       type: string
       enum: [read, write, admin]
+      x-angelia-open-enum: true
     TokenActor:
       description: Who created or revoked a token or a session, an API token's id, a signed-in user's principal id (`<provider>:<subject>`, such as `github:139323`), or `bootstrap` (the bootstrap file) or `local` (an instance-side command).
       type: string
@@ -3100,6 +3109,7 @@ components:
       description: A role of the instance's `ui.access` list. `viewer` has the `read` scope, `editor` `write`, `admin` `admin`.
       type: string
       enum: [viewer, editor, admin]
+      x-angelia-open-enum: true
     SessionUser:
       description: The identity a browser session signed in with, as the identity provider reported it at sign-in.
       type: object
@@ -3152,6 +3162,7 @@ components:
           description: How the request was authenticated, an API token (`token`) or the admin UI's session cookie (`session`).
           type: string
           enum: [token, session]
+          x-angelia-open-enum: true
         role:
           description: For a session, the user's role in `ui.access` now; `null` for a token.
           oneOf:
@@ -3466,6 +3477,7 @@ components:
           description: The kind of resource that holds the reference.
           type: string
           enum: [sink, watch, subscription]
+          x-angelia-open-enum: true
         name:
           $ref: '#/components/schemas/Name'
         pointer:
@@ -3600,6 +3612,7 @@ components:
       description: '`pending`: queued or held, due at `next_attempt_at`. `in_flight`: being sent. `delivered`: the sink accepted it. `dead`: given up (the dead-letter state); replayable.'
       type: string
       enum: [pending, in_flight, delivered, dead]
+      x-angelia-open-enum: true
     Delivery:
       description: One event sent to one subscription, with its retry state.
       type: object
@@ -3694,6 +3707,7 @@ components:
           items:
             type: string
             enum: [dead, delivered]
+            x-angelia-open-enum: false
           default: [dead]
         dry_run:
           description: Compute what would be replayed without queuing anything.
@@ -3711,6 +3725,7 @@ components:
         kind:
           type: string
           enum: [sink, watch, subscription]
+          x-angelia-open-enum: false
         name:
           $ref: '#/components/schemas/Name'
     AdoptionRequest:
@@ -3737,6 +3752,7 @@ components:
         kind:
           type: string
           enum: [sink, watch, subscription]
+          x-angelia-open-enum: true
         name:
           $ref: '#/components/schemas/Name'
         id:
@@ -3776,6 +3792,7 @@ components:
       description: Which core interface the plugin implements.
       type: string
       enum: [source, sink]
+      x-angelia-open-enum: true
     Plugin:
       description: A source or sink kind the instance can use.
       type: object
@@ -3822,6 +3839,7 @@ components:
           description: The dialect, `https://json-schema.org/draft/2020-12/schema`, when the document declares one; absent means the same dialect.
           type: string
           enum: ['https://json-schema.org/draft/2020-12/schema']
+          x-angelia-open-enum: false
         type:
           description: A JSON type name, or a list of them.
         description:
@@ -3847,6 +3865,7 @@ components:
           description: '`manifest`: declared by the plugin. `operator`: added in the instance configuration.'
           type: string
           enum: [manifest, operator]
+          x-angelia-open-enum: true
         credential_ports:
           description: The ports on which the host injects a credential configured for this host. Never the credential itself.
           type: array
@@ -3888,6 +3907,7 @@ components:
           description: A built-in sample event, `full` (every nullable field set) or `sparse` (every nullable field null, no watch name, no labels), the two events a template is checked against when a subscription is written.
           type: string
           enum: [full, sparse]
+          x-angelia-open-enum: false
       not:
         description: more than one of event, event_id and sample
         anyOf:
@@ -3976,6 +3996,7 @@ components:
           description: For `forbidden`, the scope the operation needs.
           type: string
           enum: [read, write, admin]
+          x-angelia-open-enum: true
         oldest_seq:
           $ref: '#/components/schemas/Seq'
           description: For `cursor-expired`, the `seq` of the oldest event kept; resume with `after` set just below it, accepting the gap.
@@ -4054,6 +4075,7 @@ components:
           description: Which GitHub API is called.
           type: string
           enum: [repository_dispatch, workflow_dispatch]
+          x-angelia-open-enum: true
           default: repository_dispatch
         repo:
           description: The target repository as `owner/name`.
@@ -4302,6 +4324,7 @@ components:
           description: MQTT quality of service of the `PUBLISH`. `1` (at least once) succeeds on `PUBACK`; `0` (at most once) succeeds once the packet is written.
           type: integer
           enum: [0, 1]
+          x-angelia-open-enum: true
           default: 1
         retain:
           description: Sets the retain flag, so the broker keeps the last message of the topic for new subscribers.
@@ -4379,6 +4402,7 @@ components:
           description: Optional. The service the URL must be for; at delivery, the URL's scheme must equal it, or the attempt fails (retried). It shows the service without revealing the secret.
           type: string
           enum: [slack, discord, telegram, ntfy, gotify, matrix]
+          x-angelia-open-enum: true
         timeout:
           $ref: '#/components/schemas/Duration'
           description: Per-attempt timeout, `1s` to `2m`.

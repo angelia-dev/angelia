@@ -1,7 +1,15 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml` is at commit `7a5eed6` ("feat(openapi): 429 too-many-failed-auth and 409
+[`SPEC_VERSION`](SPEC_VERSION) names the spec release they come from. `make check-spec`, which CI runs, compares them
+with that release byte for byte.
+
+## History
+
+Spec 0.20.0 marks every enum of the OpenAPI document as open or closed (`x-angelia-open-enum`), documents closed objects
+as a request rule, and accepts extension attribute names of any length in the envelope schema (spec docs/api.md items 66
+and 67). No operation, field or enum value changes.
+Before that, `openapi/angelia.v1.yaml` is at commit `7a5eed6` ("feat(openapi): 429 too-many-failed-auth and 409
 watch-limit-reached (0.19.0) (#35)", spec 0.19.0) on the spec repository's `main`. Spec 0.19.0 adds the two problem
 types and the `429` response of every operation (spec docs/api.md items 64 and 65); the MCP tool contract and the
 event schemas are unchanged.
@@ -54,6 +62,8 @@ still declares `bearerAuth`), the `csrf` problem, and widens `TokenActor` to a s
 (spec 0.7.0) (#18)"), unchanged by 0.8.0: the MCP tool contract and the event schemas (no MCP tool
 manages sessions).
 
+## Files and updates
+
 | Here | In the spec repository |
 | --- | --- |
 | `openapi/angelia.v1.yaml` | `openapi/angelia.v1.yaml` |
@@ -63,8 +73,9 @@ manages sessions).
 
 The layout mirrors the spec repository so that the relative `$ref` from the OpenAPI document to
 the envelope schema resolves. The spec repository is the source of truth: never edit these files
-here. To update, copy the files from a newer spec commit, record the commit above, run
-`go generate ./internal/api/ ./internal/apiclient/` and commit the result.
+here. To update, copy the files (and those of `internal/event/testdata/spec`) from a newer spec release, put its tag in
+`SPEC_VERSION`, add a line to the history above, run `go generate ./internal/api/ ./internal/apiclient/` and
+`npm run gen:api` in `web/`, check with `make check-spec`, and commit the result.
 
 `openapi/embed.go` embeds the document so that the server validates requests and enforces scopes
 from the specification itself (`internal/api`). `mcp/embed.go` embeds the MCP tool contract: the MCP

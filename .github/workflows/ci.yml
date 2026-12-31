@@ -49,6 +49,9 @@ jobs:
         run: make lint-tools
       - name: Lint and format check
         run: make lint GOLANGCI_LINT="$(go env GOPATH)/bin/golangci-lint"
+      # The vendored contract must be the released one (api/SPEC_VERSION), byte for byte.
+      - name: Vendored spec matches its release
+        run: make check-spec
 
   test:
     name: test

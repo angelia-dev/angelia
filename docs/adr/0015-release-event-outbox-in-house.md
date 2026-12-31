@@ -38,7 +38,7 @@ ADR 0004 left open whether the outbox is a separate table or the `delivery` rows
    it is missing (an old held release, a mirror or index without it) the purl is `null`, which the spec allows,
    instead of a guess from the normalised name.
 6. **Schema conformance in tests.** The two spec schemas and the spec's examples are vendored under
-   `internal/event/testdata/spec` with their commit. A test-only validator covers the subset of JSON Schema
+   `internal/event/testdata/spec`, at the release in `api/SPEC_VERSION`. A test-only validator covers the subset of JSON Schema
    2020-12 the schemas use, with ECMA-262 `\s` and `\S` (Unicode white space) in patterns; it is checked
    against the spec's 41 valid and invalid examples. A static walk of both schema documents panics on any keyword
    it does not know, including in subschemas no test instance reaches.
@@ -105,7 +105,7 @@ is no package-level state, and a nil cache keeps the old per-call load.
 ## Alternatives considered
 
 - **cloudevents/sdk-go for the envelope.** Listed in §6, but it adds a module tree for what a struct does. v1
-  emits no extension attributes (the envelope schema only allows names matching `^[a-z0-9]{1,20}$`, for
+  emits no extension attributes (the envelope schema only allows names matching `^[a-z0-9]+$` since spec 0.20.0, for
   intermediaries), so nothing needs the SDK's attribute handling.
 - **A JSON Schema library in tests** (for example `santhosh-tekuri/jsonschema`). Not in §6; would need a
   maintainer decision. Recommended if the schemas grow beyond the current subset.
