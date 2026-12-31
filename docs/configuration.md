@@ -820,6 +820,12 @@ when the group can read it. Ownership is not checked. Working settings:
 - **Docker Compose:** file secrets are bind mounts that keep the host file's mode and owner: `chown 65532`
   (the distroless nonroot user) and `chmod 0400` the host file.
 
+**The SQLite database** holds token hashes, sessions and sealed secrets; its expected mode is `0600`,
+owned by the user running `serve`. A new database file is created `0600` whatever the umask, and SQLite
+gives its `-wal` and `-shm` files the same mode. The mode of an existing file is never changed: `serve`
+logs a warning at start when one of the three is readable by group or others. Fix it with
+`chmod 600 angelia.db*`.
+
 ### Without a key
 
 Every role checks the key at startup, since all roles share the store.
