@@ -479,14 +479,18 @@ as for the other commands ([connection](#connection): `--server`, `--token`, `AN
 
 ```
 angelia backup  --out FILE            [--config FILE]
-angelia restore --from FILE [--force] [--config FILE]
+angelia restore --from FILE [--force] [--revoke-sessions] [--config FILE]
 ```
 
 Instance-side, like `token create --local`: both read `database.dsn` from the instance configuration and
 do not use the API. `backup` writes a checked SQLite snapshot while `serve` runs; `restore` is offline
 (stop `serve` first) and replaces the database only with `--force`. On Postgres both point to
-`pg_dump`/`pg_restore`. The secrets key is not in the database: back it up separately. See
-[Backup and restore](operations/backup.md).
+`pg_dump`/`pg_restore`. The secrets key is not in the database: back it up separately.
+
+A restore brings back API tokens and UI sessions revoked since the snapshot. `restore` prints how many
+are active and warns about it; `--revoke-sessions` ends every UI session. Tokens are left alone: check
+them with `angelia token list` and revoke them with `angelia token revoke ID|NAME`. See
+[Backup and restore](operations/backup.md#revoked-tokens-and-sessions-come-back).
 
 ## Output
 
