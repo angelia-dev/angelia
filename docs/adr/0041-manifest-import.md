@@ -1,6 +1,6 @@
 # ADR 0041: `angelia import` prints a watch file from dependency manifests, offline
 
-- **Status:** Proposed (decisions D60 to D69 answered with the recommendations of the spec of 2026-11-25; the maintainer sets Accepted at review)
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-25
 - **Story:** angelia-dev/angelia#98
 

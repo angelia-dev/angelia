@@ -1,6 +1,6 @@
 # ADR 0039: Non-HTTP sinks dial through netguard
 
-- **Status:** Proposed (decisions D75 to D79 accepted by the maintainer on 2026-11-25; this record awaits review)
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-25
 - **Story:** angelia-dev/angelia#93
 

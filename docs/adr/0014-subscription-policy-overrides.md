@@ -1,6 +1,6 @@
 # ADR 0014: Subscriptions narrow the watch policy with `bump`, `prerelease` and `cooldown`, evaluated at match time; a per-subscription cooldown is a held delivery
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#69
 
