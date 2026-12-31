@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// setUmask sets the process umask for the test. The tests that use it must not
-// run in parallel.
+// setUmask sets the process umask and restores it when the test ends. Call it
+// once per test, then syscall.Umask to change it. The tests that use it must
+// not run in parallel.
 func setUmask(t *testing.T, mask int) {
 	t.Helper()
 	old := syscall.Umask(mask)
@@ -31,8 +32,9 @@ func wantMode(t *testing.T, path string, want os.FileMode) {
 
 // Issue #323: a new database and its -wal/-shm are 0600 whatever the umask.
 func TestOpenCreatesFilesOwnerOnly(t *testing.T) {
+	setUmask(t, 0o022)
 	for _, mask := range []int{0o000, 0o022, 0o277} {
-		setUmask(t, mask)
+		syscall.Umask(mask)
 		dir := t.TempDir()
 		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory.
 			t.Fatal(err)
@@ -51,20 +53,59 @@ func TestOpenCreatesFilesOwnerOnly(t *testing.T) {
 	}
 }
 
-// A dangling symlink is followed, as SQLite would, and its target is 0600.
+// A dangling symlink, absolute or relative, also through a second link, is
+// followed as SQLite would, and the target it creates is 0600.
 func TestOpenThroughDanglingSymlink(t *testing.T) {
 	setUmask(t, 0)
+	for _, name := range []string{"absolute", "relative", "chain"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			sub := filepath.Join(dir, "sub")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target, link := filepath.Join(sub, "target.db"), filepath.Join(dir, "link.db")
+			dest := target
+			switch name {
+			case "relative":
+				dest = filepath.Join("sub", "target.db")
+			case "chain":
+				dest = "second.db"
+				if err := os.Symlink(target, filepath.Join(dir, dest)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(dest, link); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(t.Context(), link, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			wantMode(t, target, 0o600)
+		})
+	}
+}
+
+// Only a file createPrivate created is chmodded: an existing target of a
+// symlink keeps its mode.
+func TestCreatePrivateLeavesExistingTarget(t *testing.T) {
 	dir := t.TempDir()
 	target, link := filepath.Join(dir, "target.db"), filepath.Join(dir, "link.db")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o640); err != nil { //nolint:gosec // G302: the mode under test.
+		t.Fatal(err)
+	}
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(t.Context(), link, nil)
-	if err != nil {
+	if err := createPrivate(link); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close() }()
-	wantMode(t, target, 0o600)
+	wantMode(t, target, 0o640)
 }
 
 // An existing database keeps its mode.
@@ -119,8 +160,9 @@ func TestExposedFiles(t *testing.T) {
 
 // Issue #323: the backup snapshot is 0600 whatever the umask.
 func TestBackupSnapshotOwnerOnly(t *testing.T) {
+	setUmask(t, 0o022)
 	for _, mask := range []int{0o000, 0o277} {
-		setUmask(t, 0o022)
+		syscall.Umask(0o022)
 		src := filepath.Join(t.TempDir(), "a.db")
 		s, err := Open(t.Context(), src, nil)
 		if err != nil {

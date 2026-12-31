@@ -13,29 +13,44 @@ import (
 // is readable by its owner only (docs/security.md §6 item 4). SQLite gives the
 // -wal and -shm files it creates the mode of the database file.
 
+// maxLinks bounds the symlinks createPrivate follows.
+const maxLinks = 40
+
 // createPrivate creates an empty database file with mode 0600, whatever the
-// umask. An existing file is left as it is.
+// umask. An existing file is left as it is: only a file this call created is
+// chmodded. A dangling symlink is followed, as SQLite would, to create its
+// target.
 func createPrivate(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the operator's file.
-	if errors.Is(err, fs.ErrExist) {
-		if _, serr := os.Stat(path); !errors.Is(serr, fs.ErrNotExist) {
-			return nil // exists, or SQLite will report why it cannot be read
+	for range maxLinks {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the operator's file.
+		if errors.Is(err, fs.ErrExist) {
+			// O_EXCL does not follow a symlink, so do it here.
+			target, lerr := os.Readlink(path)
+			if lerr != nil {
+				return nil // not a symlink: the database exists
+			}
+			if !filepath.IsAbs(target) {
+				// Not filepath.Join: it would resolve ".." lexically.
+				dir, _ := filepath.Split(path)
+				target = dir + target
+			}
+			path = target
+			continue
 		}
-		// A dangling symlink: create its target, which SQLite would.
-		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // G304: the operator's file.
+		if err != nil {
+			return fmt.Errorf("store: create %s: %w", path, err)
+		}
+		// The umask may have removed owner bits.
+		err = f.Chmod(0o600)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return fmt.Errorf("store: create %s: %w", path, err)
+		}
+		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("store: create %s: %w", path, err)
-	}
-	// The umask may have removed owner bits.
-	err = f.Chmod(0o600)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return fmt.Errorf("store: create %s: %w", path, err)
-	}
-	return nil
+	return nil // a symlink loop: SQLite reports it
 }
 
 // ExposedFiles returns those of the database file at path and its -wal and
