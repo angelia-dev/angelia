@@ -130,7 +130,14 @@ sudo -u angelia angelia serve --config /etc/angelia/angelia.yaml --watches /etc/
 ```
 
 `serve` creates the database, applies the watch file and records the versions that exist today as the baseline, without
-events: you only hear about releases made after that. Then, from another terminal:
+events: you only hear about releases made after that.
+
+The database holds token hashes, sessions and sealed secrets. `serve` creates it (and its `-wal` and
+`-shm` files) with mode `0600`, like the key file. A database made by an earlier version keeps its mode;
+`serve` warns at start when group or others can read it, and `sudo chmod 600 /var/lib/angelia/angelia.db*`
+fixes it ([file permissions](configuration.md#file-permissions)).
+
+Then, from another terminal:
 
 ```sh
 curl -i http://127.0.0.1:8080/healthz        # 200

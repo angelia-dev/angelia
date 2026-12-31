@@ -166,7 +166,7 @@ Repudiation, Information disclosure, Denial of service and Elevation of privileg
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
 | I | A copy of the database (backup, replica, stolen file) leaks credentials | secrets sealed with AES-256-GCM under a key kept outside the database; API tokens and session cookies stored as SHA-256 of 256-bit values ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto), [ADR 0030 T2](adr/0030-api-tokens.md), [ADR 0033 §5](adr/0033-admin-web-ui.md)); `angelia backup` writes a `0600` snapshot without the key, and the backup docs say to keep them apart ([operations/backup.md](operations/backup.md)) | sink configs (URLs, `*_env` names), events, identities in `ui_session` and `ui_identity_pin` are plaintext | mitigated |
-| I | Other local users read the SQLite file | none in Angelia: no code was found that sets or checks the mode of the database file; it depends on the umask and the state directory (systemd `StateDirectory`, the image's volume) | readable by other users on a shared host if the umask allows; backup snapshots are `0600`, and `angelia restore` keeps the old file's mode (`0600` when there is none) ([operations/backup.md](operations/backup.md)) | follow-up 4 |
+| I | Other local users read the SQLite file | a new database and its `-wal`/`-shm` are created `0600` whatever the umask; `serve` warns at start when one is readable by group or others ([configuration.md](configuration.md#file-permissions)); backup snapshots are `0600`, and `angelia restore` keeps the old file's mode (`0600` when there is none) ([operations/backup.md](operations/backup.md)) | an existing file keeps its mode until the operator changes it | mitigated |
 | T | Someone with database write access edits rows | AAD binds each ciphertext to its row id and name, so swapping or renaming fails ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto)) | they can roll a secret back, delete rows, point an **unbound** sink secret at their host, insert a token hash, or forge events and deliveries ([ADR 0024 §8](adr/0024-secrets-encrypted-at-rest.md#8-threat-model)) | accepted (database write = operator) |
 | T | A wiped or restored-empty database re-arms an old bootstrap token file | documented: revoke `bootstrap` or unmount the file ([ADR 0030 T4](adr/0030-api-tokens.md)) | an operator who forgets has a live admin credential on disk | mitigated (documented) |
 | I | A snapshot made by `angelia backup` is read by others | created with mode `0600` and never over an existing file; stored secrets stay sealed and the key is not in it ([operations/backup.md](operations/backup.md)) | copies made off the host are the operator's to protect; a snapshot kept beside the key file exposes both | mitigated (documented) |
@@ -292,8 +292,9 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
 3. **Sensitive-path review.** Done: [CODEOWNERS](../.github/CODEOWNERS) replaces the former `graft.yaml`
    list (removed in #320) and fixes its gaps (`internal/api/auth.go`, `internal/apitoken/`, `internal/webauth/`,
    `internal/webui/`, `internal/sink/exec/`). Enforcing code-owner review needs a second reviewer account.
-4. **Database file mode.** Create the SQLite file `0600` (and its `-wal`/`-shm`), or warn at start when it is
-   readable by others, and document the expected mode beside the key-file rules.
+4. **Database file mode.** ✅ Done ([#323](https://github.com/angelia-dev/angelia/issues/323)): the SQLite file
+   (and its `-wal`/`-shm`) is created `0600`, `serve` warns at start when it is readable by group or others,
+   and the expected mode is documented beside the key-file rules.
 5. **Durable audit trail.** Decide whether audit records stay log-only (document shipping logs off the host)
    or go to a store table; and extend them to watch, sink and subscription writes.
 6. **Limit watch creation.** A per-instance (or per-token) cap on watches, so a `write` token cannot

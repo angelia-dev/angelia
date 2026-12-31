@@ -41,11 +41,15 @@ type Store struct {
 	q  *Queries
 }
 
-// Open opens (creating if needed) the database file at path and migrates it
-// to the latest schema version. A nil logger means [slog.Default].
+// Open opens (creating if needed, with mode 0600) the database file at path
+// and migrates it to the latest schema version. It does not change the mode of
+// an existing file. A nil logger means [slog.Default].
 func Open(ctx context.Context, path string, logger *slog.Logger) (*Store, error) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if err := createPrivate(path); err != nil {
+		return nil, err
 	}
 	db, err := openDB(path)
 	if err != nil {
