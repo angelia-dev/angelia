@@ -82,6 +82,8 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	for _, w := range serveHostLimitWarnings(cmd.Context(), cfg, os.Environ()) {
 		log.Warn(w)
 	}
+	// Before anything opens the database.
+	warnDatabaseMode(cmd.Context(), cfg, log)
 	keys, err := loadKeys(cfg, log)
 	if err != nil {
 		return err
