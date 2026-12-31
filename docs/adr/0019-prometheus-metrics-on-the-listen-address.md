@@ -99,3 +99,12 @@ glues scheduler, sources and diff is not merged, and `serve` still starts stub r
 The wiring question above is closed: `angelia serve` passes its `Metrics` to the scheduler, the
 dispatcher and the netguard client, wraps the scheduler's sources with `Metrics.Source`, and calls
 `RegisterDeliveryCounts` on the store when a role opens it. With `--metrics=false` every hook is nil.
+
+## Amendment (2026-12-31, #325)
+
+Decision 3 ("No YAML key is added") and the open question about an admin port are settled. An optional
+key `metrics.listen` (`host:port`, env `ANGELIA_METRICS_LISTEN`) moves `/metrics` to a second HTTP server
+that serves nothing else, with the timeouts and shutdown of the main one; the `listen` address then answers
+`404` for `/metrics`. The probes stay on `listen`. A bind failure fails the start. Unset, nothing changes,
+and `--metrics=false` still turns metrics off (nothing listens on `metrics.listen`). A bearer token for
+`/metrics` was not chosen: every scraper would need it. Decision 4 (no authentication) stands.
