@@ -150,3 +150,23 @@ func serveTwo(t *testing.T, extra, metricsAddr string, args ...string) (main, ot
 	}
 	return get(addr), get(metricsAddr)
 }
+
+// With every role and the admin UI mounted on the main address, no route
+// there catches /metrics once it moved.
+func TestServeMetricsSeparateListenWithUI(t *testing.T) {
+	t.Setenv("AGL_TEST_UI_SECRET", "test-client-secret-0001")
+	metricsAddr := freeAddr(t)
+	extra := fmt.Sprintf("metrics:\n  listen: %q\ndatabase:\n  dsn: %q\n",
+		metricsAddr, "sqlite://"+filepath.ToSlash(filepath.Join(t.TempDir(), "a.db"))) +
+		uiYAML("client_secret_env: AGL_TEST_UI_SECRET")
+	main, other := serveTwo(t, extra, metricsAddr, "--roles=all")
+	if code, _ := main("/ui/"); code != http.StatusOK {
+		t.Fatalf("GET /ui/ = %d: the UI is not mounted", code)
+	}
+	if code, _ := main("/metrics"); code != http.StatusNotFound {
+		t.Errorf("main address /metrics = %d, want 404", code)
+	}
+	if code, _ := other("/metrics"); code != http.StatusOK {
+		t.Errorf("metrics address /metrics = %d", code)
+	}
+}
