@@ -16,7 +16,8 @@ export async function fetchMe(): Promise<Me> {
   try {
     return await unwrap(api.GET('/v1/me'))
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) throw new NotSignedInError()
+    // 429 is a refused session too: a 401 from an address that failed too often (ADR 0047).
+    if (err instanceof ApiError && (err.status === 401 || err.status === 429)) throw new NotSignedInError()
     throw err
   }
 }

@@ -172,7 +172,8 @@ type Log struct {
 	Format string `yaml:"format"`
 }
 
-// HTTP configures outgoing HTTP requests, of sources and sinks alike.
+// HTTP configures outgoing HTTP requests, of sources and sinks alike, and
+// (TrustedProxies) how incoming ones are attributed to a client.
 type HTTP struct {
 	UserAgent string `yaml:"user_agent"`
 	// AllowNetworks lists CIDR prefixes the SSRF guard accepts although
@@ -199,6 +200,11 @@ type HTTP struct {
 	// the instance configuration sets it, and there is no environment
 	// override.
 	HostLimits HostLimits `yaml:"host_limits"`
+	// TrustedProxies lists the reverse proxies in front of the listen
+	// address, as CIDR prefixes or single IP addresses: X-Forwarded-For is
+	// read only from them (ADR 0047). Empty by default: the client is the
+	// TCP peer. Env ANGELIA_HTTP_TRUSTED_PROXIES.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 // LoadCAPool returns the system roots plus the certificates of CAFile, or
@@ -237,6 +243,35 @@ func (h HTTP) AllowPrefixes() []netip.Prefix {
 		}
 	}
 	return out
+}
+
+// TrustedProxyPrefixes returns TrustedProxies parsed, a single address as a
+// prefix of its full length. Validate has checked every entry; an invalid
+// one is skipped.
+func (h HTTP) TrustedProxyPrefixes() []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(h.TrustedProxies))
+	for _, n := range h.TrustedProxies {
+		if p, err := parseTrustedProxy(n); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func parseTrustedProxy(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		a, aerr := netip.ParseAddr(s)
+		if aerr != nil || a.Zone() != "" {
+			return netip.Prefix{}, errors.New("must be a CIDR prefix such as 10.0.0.0/8 or fd00::/8, or an IP address without zone or port")
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	if p.Addr().Is4In6() {
+		// Client addresses are compared in IPv4 form (authlimit.Proxies).
+		return netip.Prefix{}, errors.New("write an IPv4-mapped address in IPv4 form, such as 10.0.0.0/8")
+	}
+	return p.Masked(), nil
 }
 
 // API configures the REST API.
@@ -574,6 +609,7 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	list("HTTP_ALLOW_NETWORKS", &cfg.HTTP.AllowNetworks)
 	list("HTTP_ALLOW_HTTP_HOSTS", &cfg.HTTP.AllowHTTPHosts)
 	list("HTTP_ALLOW_PRIVATE_HOSTS", &cfg.HTTP.AllowPrivateHosts)
+	list("HTTP_TRUSTED_PROXIES", &cfg.HTTP.TrustedProxies)
 	if v, ok := env[envPrefix+"HTTP_CA_FILE"]; ok {
 		cfg.HTTP.CAFile = v
 	}
@@ -706,6 +742,11 @@ func (c *Config) Validate() error {
 		seenPrivate[h] = true
 	}
 
+	for i, n := range c.HTTP.TrustedProxies {
+		if _, err := parseTrustedProxy(n); err != nil {
+			bad("http.trusted_proxies[%d] %q: %w", i, n, err)
+		}
+	}
 	if strings.ContainsAny(c.HTTP.CAFile, "\r\n") {
 		bad("http.ca_file: must be a single-line path")
 	}
@@ -926,6 +967,11 @@ func (c *Config) resolveTokens(env map[string]string) {
 	for i, n := range c.HTTP.AllowNetworks {
 		if p, err := netip.ParsePrefix(n); err == nil && p.Bits() == 0 {
 			c.warnings = append(c.warnings, fmt.Sprintf("http.allow_networks[%d] %s allows every address: the SSRF guard is off for this address family", i, n))
+		}
+	}
+	for i, p := range c.HTTP.TrustedProxyPrefixes() {
+		if p.Bits() == 0 {
+			c.warnings = append(c.warnings, fmt.Sprintf("http.trusted_proxies[%d] %s trusts every address: any client can choose the address it is counted under", i, p))
 		}
 	}
 	kinds := make([]string, 0, len(c.Sources))

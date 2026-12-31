@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/angelia-dev/angelia/internal/authlimit"
 )
 
 // Scope is the scope of an API token. Scopes are ordered: a token may call
@@ -127,7 +131,7 @@ func (DenyAll) Authenticate(context.Context, string) (Principal, error) {
 // The reasons of a refused authentication (ADR 0030 T10, T11), a closed
 // set: the label values of angelia_api_auth_failures_total and the
 // auth_failure field of the access log. They never reach the caller, whose
-// 401 is the same for every reason.
+// 401 (or 429, ADR 0047) is the same for every reason.
 const (
 	// AuthReasonMissing: no Authorization header.
 	AuthReasonMissing = "missing"
@@ -174,6 +178,24 @@ func (s *Server) authFailed(st *reqState, reason, id string) {
 	if s.authObs != nil {
 		s.authObs.AuthFailed(reason)
 	}
+}
+
+// refuseCredential answers a request whose credential was refused: 401, or
+// 429 once its client failed too often (ADR 0047). It runs after the check
+// of the credential, so a valid one is never refused here.
+func (s *Server) refuseCredential(w http.ResponseWriter, r *http.Request, st *reqState, reason, id string) {
+	s.authFailed(st, reason, id)
+	surface := authlimit.SurfaceAPI
+	if st.mcp {
+		surface = authlimit.SurfaceMCP
+	}
+	after, throttled := s.opts.AuthLimit.Failed(r, surface, slog.String("request_id", st.id))
+	if !throttled {
+		unauthorized(true).write(w, r)
+		return
+	}
+	problem(SlugTooManyFailedAuth, "too many failed authentications from this client address; a request with valid credentials is still accepted").
+		withHeader("Retry-After", strconv.Itoa(after)).write(w, r)
 }
 
 // bearerToken reads "Authorization: Bearer <token>". ok is false when the

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/angelia-dev/angelia/internal/api"
+	"github.com/angelia-dev/angelia/internal/authlimit"
 	"github.com/angelia-dev/angelia/internal/config"
 )
 
@@ -46,6 +47,9 @@ type HandlerOptions struct {
 	UI config.UI
 	// Metrics counts sign-ins; nil counts nothing.
 	Metrics LoginMetrics
+	// AuthLimit throttles failed sign-ins per client address (ADR 0047);
+	// the API shares it. Nil throttles nothing.
+	AuthLimit *authlimit.Guard
 	// Logger; nil discards.
 	Logger *slog.Logger
 	// Now defaults to the real clock.
@@ -63,6 +67,7 @@ type Handler struct {
 	origin   string
 	local    bool
 	metrics  LoginMetrics
+	limit    *authlimit.Guard
 	log      *slog.Logger
 	now      func() time.Time
 	mux      *http.ServeMux
@@ -77,7 +82,7 @@ func NewHandler(opts HandlerOptions) (*Handler, error) {
 	}
 	h := &Handler{
 		providers: map[string]IdentityProvider{}, sessions: opts.Sessions, origin: opts.UI.PublicOrigin(),
-		local: opts.UI.LocalDev(), metrics: opts.Metrics, log: opts.Logger, now: opts.Now,
+		local: opts.UI.LocalDev(), metrics: opts.Metrics, limit: opts.AuthLimit, log: opts.Logger, now: opts.Now,
 	}
 	if h.origin == "" {
 		return nil, errors.New("webauth: ui.public_url is not a valid URL")
@@ -257,7 +262,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if !ok || len(q["state"]) != 1 || subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 		h.count(name, ResultInvalidState)
 		h.log.InfoContext(ctx, "ui sign-in refused: missing, expired or mismatched state", "provider", name)
-		h.page(w, http.StatusBadRequest, pageSignInFailed, "")
+		h.refused(w, r, http.StatusBadRequest, pageSignInFailed)
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -274,14 +279,14 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	code := q.Get("code")
 	if code == "" || len(q["code"]) != 1 {
 		h.count(name, ResultProviderError)
-		h.page(w, http.StatusBadRequest, pageSignInFailed, "")
+		h.refused(w, r, http.StatusBadRequest, pageSignInFailed)
 		return
 	}
 	id, err := p.Exchange(ctx, code, verifier, nonce)
 	if err != nil {
 		h.count(name, ResultProviderError)
 		h.log.WarnContext(ctx, "ui sign-in failed: the provider did not identify the user", "provider", name, "error", err)
-		h.page(w, http.StatusBadGateway, pageProviderError, "")
+		h.refused(w, r, http.StatusBadGateway, pageProviderError)
 		return
 	}
 	cookie, row, m, err := h.sessions.signIn(ctx, id, r.UserAgent())
@@ -324,6 +329,22 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	maxAge := int(row.ExpiresAt.Sub(h.now()) / time.Second)
 	http.SetCookie(w, h.cookie(SessionCookie, SessionCookieLocal, cookie, max(maxAge, 1)))
 	http.Redirect(w, r, homePath, http.StatusSeeOther)
+}
+
+// refused writes the page of a callback whose state or code was not
+// accepted, with status 429 instead of status once its client failed too
+// often (ADR 0047). A callback that presents neither is not counted, like
+// an API request without credentials, and nor is one that identified a user:
+// the 403 of a user whom ui.access does not list is not a failed
+// authentication.
+func (h *Handler) refused(w http.ResponseWriter, r *http.Request, status int, kind pageKind) {
+	if q := r.URL.Query(); q.Has("state") || q.Has("code") {
+		if after, throttled := h.limit.Failed(r, authlimit.SurfaceSignIn); throttled {
+			w.Header().Set("Retry-After", strconv.Itoa(after))
+			status = http.StatusTooManyRequests
+		}
+	}
+	h.page(w, status, kind, "")
 }
 
 // logout revokes the session of the request's cookie and clears it. It is

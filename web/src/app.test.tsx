@@ -23,6 +23,12 @@ describe('app shell', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
+  it('shows the sign-in page when the refused session is throttled (429)', async () => {
+    mockApi({ '/v1/me': problem(429, 'Too many failed authentications'), '/ui/auth/providers': providers })
+    renderApp()
+    expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeInTheDocument()
+  })
+
   it('shows one sign-in button per provider, in the server order', async () => {
     const api = mockApi({
       '/v1/me': problem(401, 'Unauthorized'),
