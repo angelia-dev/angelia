@@ -1762,6 +1762,11 @@ type PayloadTooLarge = Problem
 // must be ignored.
 type PreconditionFailed = Problem
 
+// TooManyRequests RFC 9457 problem details. `type` is one of the URIs listed in docs/api.md (`about:blank`
+// is not used); clients switch on `type`, never on `title` or `detail`. Unknown members
+// must be ignored.
+type TooManyRequests = Problem
+
 // Unauthorized RFC 9457 problem details. `type` is one of the URIs listed in docs/api.md (`about:blank`
 // is not used); clients switch on `type`, never on `title` or `detail`. Unknown members
 // must be ignored.
@@ -5289,6 +5294,15 @@ type NotFoundApplicationProblemPlusJSONResponse Problem
 type PayloadTooLargeApplicationProblemPlusJSONResponse Problem
 
 type PreconditionFailedApplicationProblemPlusJSONResponse Problem
+
+type TooManyRequestsResponseHeaders struct {
+	RetryAfter *int
+}
+type TooManyRequestsApplicationProblemPlusJSONResponse struct {
+	Body Problem
+
+	Headers TooManyRequestsResponseHeaders
+}
 
 type UnauthorizedResponseHeaders struct {
 	WWWAuthenticate *string
