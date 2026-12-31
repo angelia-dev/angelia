@@ -15,6 +15,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 |---|---|---|---|
 | `instance.name` | `ANGELIA_INSTANCE_NAME` | `angelia` | `^[a-z0-9][a-z0-9.-]{0,62}$` |
 | `listen` | `ANGELIA_LISTEN` | `:8080` | `host:port` |
+| `metrics.listen` | `ANGELIA_METRICS_LISTEN` | empty (`/metrics` is on `listen`) | `host:port`, different from `listen`: a separate address that serves only `/metrics`; see [Metrics](operations/metrics.md#separate-listen-address) |
 | `database.dsn` | `ANGELIA_DATABASE_DSN` | `sqlite:///var/lib/angelia/angelia.db` | `sqlite://`, `postgres://`, `postgresql://` URL; see [Database](#database) |
 | `roles` | `ANGELIA_ROLES` (comma-separated) | `[all]` | `api`, `scheduler`, `worker`, `dispatcher`, `all` |
 | `secrets.key_file` | `ANGELIA_SECRETS_KEY_FILE` | empty | path to the key file; see [Stored secrets](#stored-secrets) |
@@ -76,8 +77,10 @@ Check a configuration with `angelia config check [--config FILE]`.
   API) may name a variable starting with `ANGELIA_`. Those variables hold the instance's own settings,
   among them the secrets key `ANGELIA_SECRETS_KEY`, which a reference would otherwise send to a remote host
   as a token. Such a name fails the check with `names starting with ANGELIA_ are always refused`.
-- `roles`: `all` cannot be combined with other roles; duplicates are removed. `listen` port is 1-65535.
+- `roles`: `all` cannot be combined with other roles; duplicates are removed. `listen` and `metrics.listen` ports are 1-65535.
   A sqlite DSN needs a path, a postgres DSN a host.
+- `metrics.listen` is refused when it is the same address as `listen`: the same port, with the same host or
+  with either host empty, `0.0.0.0` or `::`. Unlike `listen`, it may be empty, which means unset.
 - `sources.<kind>.auth` authenticates requests to a private registry or mirror with a **stored secret**, bound
   to the host of the source's `base_url`; see [Private registries and mirrors](private-registries.md). At most
   one of `token_env` and `auth` is set. `token_env` authenticates `pypi`, `npm`, `go-proxy` and `maven` (as
@@ -125,7 +128,7 @@ On SQLite, run one process.
 - **Roles that scale out.** `scheduler` and `dispatcher` run in as many processes as you like: each lease call
   takes a disjoint set of due targets or deliveries (`FOR UPDATE SKIP LOCKED`), a target is never checked by
   two processes at once, and a process that dies loses its leases when they expire. `api` scales out too: it
-  reads the database. Each process needs its own `listen` address or host.
+  reads the database. Each process needs its own `listen` (and, when set, `metrics.listen`) address or host.
 - **Rate limits are per process.** `http.host_limits` and the built-in budgets apply in each process
   ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md) §7). With N processes running `scheduler`, a
   registry can receive N times the configured rate: divide the limits by N.
@@ -823,7 +826,7 @@ The startup check reads the store named by `database.dsn`, SQLite or Postgres, w
   - `/healthz` returns 200 while the process is up.
   - `/readyz` returns 503 until the instance is ready (database reachable, migrations applied) and again as soon as shutdown starts, so load balancers stop sending new work.
   - The container image's HEALTHCHECK runs `angelia healthcheck` (GET `http://127.0.0.1:8080/healthz`, exit 0 on a 2xx answer, 1 otherwise). Use `--url` when `listen` uses another port. See [deploy/compose](../deploy/compose/README.md).
-- The same address serves Prometheus metrics at `/metrics` (see [operations/metrics.md](operations/metrics.md)); `--metrics=false` turns it off.
+- The same address serves Prometheus metrics at `/metrics`, unless `metrics.listen` moves them to their own address (see [operations/metrics.md](operations/metrics.md)); `--metrics=false` turns them off.
 - On SIGTERM or SIGINT the roles are cancelled and get `--drain-timeout` (default 25s) in total to finish or release in-flight work, then the process exits 0. If they do not stop in time, or a role fails or exits on its own, the process exits non-zero. Keep the drain timeout below the Kubernetes `terminationGracePeriodSeconds` (30s by default).
 
 ## Tracing
