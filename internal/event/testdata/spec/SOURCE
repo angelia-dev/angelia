@@ -1,5 +1,5 @@
 Vendored from https://github.com/angelia-dev/spec
-Commit: 2e083a7bede94e345959eee284cf591d5b0e7f2d (main, spec 0.16.0)
+Release: the tag in api/SPEC_VERSION
 
 Files, unchanged:
   schemas/release/v1.json
@@ -12,5 +12,5 @@ Apache-2.0 and CC-BY-4.0 (spec repository LICENSE and LICENSE-SCHEMAS).
 
 The tests in internal/event validate every generated event against these
 schemas, and check the test validator itself against the examples. To update:
-copy the same paths from a newer spec commit, change the commit above, and run
-go test ./internal/event/.
+follow api/README.md (these files and api/ move together), then run
+go test ./internal/event/. `make check-spec` checks the copy.

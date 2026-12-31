@@ -30,6 +30,11 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
+// startPolls bounds the wait for a started server: at 20 ms a poll, 20 seconds
+// like waitFor. A start takes longer than 2 seconds on a busy CI runner with
+// the race detector, since it also creates and migrates the database.
+const startPolls = 1000
+
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -55,16 +60,17 @@ func TestServeRolesFlagAndGracefulExit(t *testing.T) {
 	go func() { done <- root.ExecuteContext(ctx) }()
 
 	ok := false
-	for range 100 {
+	for range startPolls {
 		if resp, err := http.Get("http://" + addr + "/readyz"); err == nil {
 			_ = resp.Body.Close()
-			ok = resp.StatusCode == http.StatusOK
-			break
+			if ok = resp.StatusCode == http.StatusOK; ok {
+				break
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !ok {
-		t.Fatal("server did not become ready")
+		t.Fatalf("server did not become ready\n%s", errb.String())
 	}
 	cancel()
 	select {

@@ -33,7 +33,7 @@ FUZZ_TARGETS := \
 	./internal/version/schemes:FuzzFallbackParse \
 	./internal/version/schemes:FuzzFallbackTransitive
 
-.PHONY: help web build e2e test fuzz lint lint-tools vuln generate bench-ordering bench-ordering-snapshot bench-scale bench-idle bench-github bench-github-repos bench-crash clean
+.PHONY: help web build e2e test fuzz lint lint-tools vuln generate check-spec bench-ordering bench-ordering-snapshot bench-scale bench-idle bench-github bench-github-repos bench-crash clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -79,6 +79,9 @@ vuln: ## Check for known vulnerabilities (needs access to vuln.go.dev)
 
 generate: ## Run go generate (sqlc, oapi-codegen); commit the output
 	go generate ./...
+
+check-spec: ## Check the vendored spec files against the release in api/SPEC_VERSION
+	scripts/check-vendored-spec.sh
 
 bench-ordering: ## Benchmark 6: version ordering vs the committed PyPI/npm snapshots (offline)
 	go run ./bench/ordering

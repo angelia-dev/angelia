@@ -40,8 +40,8 @@ watch-file apply, PR #132) and the `store.Tx` methods `ListPendingReleases`, `Ad
    fallback version never matches a non-empty constraint. No `^`, `~` or `x` ranges in Phase 0.
 5. **Bump filter** keeps only listed values (`major`, `minor`, `patch`); an empty bump (no previous
    version) or `prerelease`/`other` never passes a non-empty filter.
-6. **Cooldown start** (security; **pending maintainer confirmation**, this is the recommended option
-   and may change) is the detection time (`detected_at`) by default. It is the upstream publish date,
+6. **Cooldown start** (security; confirmed by the maintainer on 2026-12-31, spec proposal 0002 Q5)
+   is the detection time (`detected_at`) by default. It is the upstream publish date,
    when known and not later than the detection time, only for source kinds whose date is assigned by
    the registry at upload and cannot be back-dated by the publisher: `pypi`, `npm`, `crates`,
    `github-release` (`policy.TrustsPublishedAt`, passed to `Apply` as `Input.TrustPublishedAt`).
@@ -94,7 +94,6 @@ watch-file apply, PR #132) and the `store.Tx` methods `ListPendingReleases`, `Ad
 
 ### Open questions
 
-- **Cooldown start** (§6) awaits the maintainer's decision; the table of trusted kinds may change.
 - Whether removal upstream while held should drop the version (like a yank) instead of keeping it.
   As implemented, a version removed while held and never listed again keeps its row (a leak) until
   the watch or the version is deleted; the known set never shrinks (ADR 0010), so the version row

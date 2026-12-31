@@ -62,7 +62,7 @@ func TestServeAuthenticatesAPITokens(t *testing.T) {
 		return resp.StatusCode
 	}
 	status := 0
-	for range 100 {
+	for range startPolls {
 		if status = get(tok); status != 0 {
 			break
 		}
