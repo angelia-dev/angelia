@@ -1,6 +1,6 @@
 # ADR 0037: oci source: registry selection, token flow and tags as versions
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-25
 - **Story:** angelia-dev/angelia#94 (sub-story 94-A), epic #21
 

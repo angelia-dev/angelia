@@ -1,6 +1,6 @@
 # ADR 0010: The known set never shrinks and is scheme-neutral; baseline is per watch; changes are classified per scheme
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#56
 

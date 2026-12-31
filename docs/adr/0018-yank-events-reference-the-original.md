@@ -1,6 +1,6 @@
 # ADR 0018: A yank of an emitted version is a `release.yanked` event that repeats the stored payload and references the original event in the store
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-02
 - **Story:** angelia-dev/angelia#112
 
