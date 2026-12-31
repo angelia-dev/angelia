@@ -145,24 +145,26 @@ func TestGuardClients(t *testing.T) {
 // The tracked clients are bounded: the oldest window goes first, and ended
 // windows are dropped.
 func TestLimiterBounded(t *testing.T) {
-	l := newLimiter(100)
-	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	c := &clock{t: time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)}
+	l := newLimiter(100, c.now)
 	key := func(i int) netip.Prefix {
 		return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), 32) //nolint:gosec // i is small
 	}
 	for i := range 1000 {
-		l.fail(key(i), now.Add(time.Duration(i)*time.Millisecond))
+		c.add(time.Millisecond)
+		l.fail(key(i))
 		if len(l.clients) > 100 || l.windows.Len() != len(l.clients) {
 			t.Fatalf("%d clients, %d windows", len(l.clients), l.windows.Len())
 		}
 	}
-	if n, _ := l.fail(key(999), now.Add(time.Second)); n != 2 {
+	if n, _ := l.fail(key(999)); n != 2 {
 		t.Errorf("the newest client was dropped: %d", n)
 	}
-	if n, _ := l.fail(key(0), now.Add(time.Second)); n != 1 {
+	if n, _ := l.fail(key(0)); n != 1 {
 		t.Errorf("the oldest client was kept: %d", n)
 	}
-	l.fail(key(0), now.Add(time.Hour))
+	c.add(time.Hour)
+	l.fail(key(0))
 	if len(l.clients) != 1 || l.windows.Len() != 1 {
 		t.Errorf("%d clients, %d windows after an hour", len(l.clients), l.windows.Len())
 	}

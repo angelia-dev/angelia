@@ -359,7 +359,9 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
 - Every request needs a bearer token: an API token (`ang_…`, [ADR 0030](adr/0030-api-tokens.md))
   with one scope, `read`, `write` or `admin`, sent as `Authorization: Bearer <token>`. The server
   stores a SHA-256 hash of each token, never the token. A missing, malformed, unknown, revoked or
-  expired token gets the same `401 unauthorized`; a scope that is too low gets `403 forbidden`.
+  expired token gets the same `401 unauthorized` (after too many failures,
+  [`429 too-many-failed-auth`](#failed-authentications-and-trusted-proxies)); a scope that is too low gets
+  `403 forbidden`.
   The health, readiness and metrics routes need no token.
 - Tokens are managed under `/v1/tokens` with an `admin` token: `POST` creates one and returns it
   **once**, in the `201` body only (store it then; it cannot be read again); `GET` lists or reads
@@ -405,14 +407,18 @@ tell them apart:
 
 ```yaml
 http:
-  trusted_proxies: [172.16.0.0/12, 192.0.2.7]   # CIDR prefixes or single addresses
+  trusted_proxies: [192.0.2.7]   # the proxy's own address, or a subnet that holds only proxies
 ```
 
 - `X-Forwarded-For` is read only when the peer is in the list, from the right: the client is the first address
   that is not itself in the list. Whatever the client wrote further left is ignored. List every proxy of a chain.
 - The proxy must append the peer's address to `X-Forwarded-For` or replace the header; if it passes the client's
   own header through unchanged, clients can choose their address.
-- List only the proxies, not a network that clients are in. `config check` warns about a `/0` prefix, and refuses
+- List the proxy's exact address, or a subnet dedicated to the proxies, not a network that clients or other
+  services are in: every address in the list can name any client it likes.
+- The `listen` port must not be reachable around the proxy: a client that connects from a listed address, or through
+  something else that has one (a published container port behind the same gateway, for example), can forge the header.
+- `config check` warns about a `/0` prefix, and refuses
   host names, ports, zones and IPv4-mapped IPv6 addresses.
 
 ## Admin UI

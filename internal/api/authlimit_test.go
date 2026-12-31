@@ -169,3 +169,23 @@ func TestAuthThrottleClientAddress(t *testing.T) {
 		t.Errorf("spoofed header from an untrusted peer: %d", s)
 	}
 }
+
+// A CSRF refusal and a failure of the token store are no failed
+// authentications.
+func TestAuthThrottleNotCounted(t *testing.T) {
+	e := newLimitEnv(t)
+	for range authlimit.MaxFailures + 1 {
+		if r := e.from(peerA, "DELETE", "/v1/watches/x", "Cookie", testSessionCookie+"="+sessMe); r.Status != http.StatusForbidden || r.problemType(t) != SlugCSRF {
+			t.Fatalf("CSRF: %d %s", r.Status, r.Body)
+		}
+	}
+	auth := e.srv.opts.Auth
+	e.srv.opts.Auth = failingAuth{}
+	for range authlimit.MaxFailures + 1 {
+		if r := e.from(peerA, "GET", "/v1/watches", "Authorization", badBearer); r.Status != http.StatusInternalServerError {
+			t.Fatalf("store error: %d %s", r.Status, r.Body)
+		}
+	}
+	e.srv.opts.Auth = auth
+	e.exhaust(peerA, "Authorization", badBearer) // all 20 are still 401
+}

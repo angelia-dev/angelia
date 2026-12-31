@@ -38,7 +38,8 @@ and [ADR 0042](adr/0042-exec-sink.md#threat-cases), which this document does not
   Angelia and them, sink receivers, API and browser clients without a valid credential, and identity
   providers' answers until verified.
 - **Deployment.** Angelia serves plain HTTP; TLS is terminated by a reverse proxy in front of the `api` role
-  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). Angelia reads no forwarded header. The official
+  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). The only forwarded header Angelia reads
+  is `X-Forwarded-For`, and only from `http.trusted_proxies` ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)). The official
   image is distroless and runs as uid 65532 ([Dockerfile](../Dockerfile)); the documented systemd unit is
   sandboxed ([install.md](install.md#as-a-systemd-service)).
 - **Not yet in the binary.** Third-party plugins: `internal/plugin/wasm` is the Phase 0 prototype and is not
@@ -212,7 +213,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
-| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md)) | — | mitigated |
+| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure, or one `429` once the client is throttled (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md), [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | — | mitigated |
 | S | Token leaked in logs, process lists or CI artefacts | the access log never logs headers, query strings or bodies, and redacts credential-like path segments ([configuration.md, REST API](configuration.md#rest-api)); recognisable `ang_` format and regex for scanners; revocable by id ([ADR 0030 T1](adr/0030-api-tokens.md)) | `--token` on a command line is visible in `ps` (documented); `ang_` is not yet registered with GitHub secret scanning ([ADR 0030](adr/0030-api-tokens.md)) | mitigated |
 | S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear. Angelia sends no `Strict-Transport-Security` header; the reverse proxy or CDN must add it, or a first plain-http visit can be downgraded | accepted (documented) |
 | T | Lost update when two clients edit one object | conditional writes with `ETag`/`If-Match` ([admin-ui.md](admin-ui.md)) | — | mitigated |

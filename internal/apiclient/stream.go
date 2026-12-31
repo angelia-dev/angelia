@@ -33,7 +33,8 @@ type StreamOptions struct {
 	// Reconnect makes Stream reconnect with Last-Event-ID after the stream
 	// ends or breaks, forever, waiting the server's retry hint. Without it
 	// Stream returns when the stream ends. A 4xx answer other than 429 (401,
-	// 410, ...) is never retried.
+	// 410, ...) is never retried, nor is a 429 too-many-failed-auth, which
+	// the server sends instead of a 401: the token stays refused.
 	Reconnect bool
 	// RetryDelay overrides the reconnect delay (the server's retry hint
 	// otherwise, 5 seconds before one arrives).
@@ -53,7 +54,8 @@ func clampRetry(d time.Duration) time.Duration {
 // Stream opens GET /v1/events/stream and calls fn for every event record, in
 // order, until ctx is done, fn returns an error, or (without Reconnect) the
 // stream ends. With Reconnect it retries connection errors, idle connections,
-// 5xx and 429 answers (honouring Retry-After) without limit.
+// 5xx and 429 answers (honouring Retry-After) without limit, but no refused
+// authentication (401, or 429 too-many-failed-auth).
 func (a *API) Stream(ctx context.Context, params StreamEventsParams, opts StreamOptions, fn func(EventRecord) error) error {
 	retry := defaultRetry
 	if opts.RetryDelay > 0 {
@@ -77,7 +79,7 @@ func (a *API) Stream(ctx context.Context, params StreamEventsParams, opts Stream
 			return nil // the caller stopped the stream
 		case errors.Is(err, errStop):
 			return unwrapStop(err)
-		case errors.As(err, &apiErr) && !retryableStatus(apiErr.Status):
+		case errors.As(err, &apiErr) && !retryable(apiErr):
 			return err
 		case !opts.Reconnect:
 			return err
@@ -97,8 +99,12 @@ func (a *API) Stream(ctx context.Context, params StreamEventsParams, opts Stream
 	}
 }
 
-func retryableStatus(code int) bool {
-	return code >= 500 || code == http.StatusTooManyRequests
+// typeTooManyFailedAuth is the problem type of a throttled 401 (spec
+// docs/api.md item 64).
+const typeTooManyFailedAuth = "too-many-failed-auth"
+
+func retryable(e *Error) bool {
+	return e.Status >= 500 || (e.Status == http.StatusTooManyRequests && e.Type() != typeTooManyFailedAuth)
 }
 
 // errStop marks an error that ends Stream even with Reconnect.

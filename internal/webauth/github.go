@@ -95,7 +95,21 @@ func (g *GitHub) AuthCodeURL(_ context.Context, state, codeChallenge, _ string) 
 
 // ProviderError is an error of a provider. It never holds the code, the
 // verifier, the nonce, the client secret, an access token or an ID token.
-type ProviderError struct{ provider, msg string }
+type ProviderError struct {
+	provider, msg string
+	// refused: the provider was reached and refused the code, or the ID
+	// token it returned failed verification. Only such an error counts as a
+	// failed authentication (ADR 0047); an outage or a misconfiguration
+	// does not.
+	refused bool
+}
+
+// refusedCredential reports whether err is a [ProviderError] that refused
+// what the callback presented.
+func refusedCredential(err error) bool {
+	var pe *ProviderError
+	return errors.As(err, &pe) && pe.refused
+}
 
 func (e *ProviderError) Error() string {
 	p := e.provider
@@ -144,7 +158,12 @@ func (g *GitHub) token(ctx context.Context, code, verifier string) (string, erro
 	switch {
 	case body.Error != "":
 		// An OAuth error code such as bad_verification_code: no secret.
-		return "", providerErr("token exchange refused: %s", safeWord(body.Error))
+		return "", &ProviderError{
+			provider: GitHubName, msg: "token exchange refused: " + safeWord(body.Error),
+			// The other codes, such as incorrect_client_credentials, are
+			// about the OAuth App's configuration.
+			refused: body.Error == "bad_verification_code",
+		}
 	case body.AccessToken == "":
 		return "", providerErr("token exchange returned no access token")
 	case body.TokenType != "" && !strings.EqualFold(body.TokenType, "bearer"):

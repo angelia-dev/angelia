@@ -286,7 +286,12 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.count(name, ResultProviderError)
 		h.log.WarnContext(ctx, "ui sign-in failed: the provider did not identify the user", "provider", name, "error", err)
-		h.refused(w, r, http.StatusBadGateway, pageProviderError)
+		if refusedCredential(err) {
+			h.refused(w, r, http.StatusBadGateway, pageProviderError)
+			return
+		}
+		// An outage or a cancelled request: nobody's guess was refused.
+		h.page(w, http.StatusBadGateway, pageProviderError, "")
 		return
 	}
 	cookie, row, m, err := h.sessions.signIn(ctx, id, r.UserAgent())
@@ -333,7 +338,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 
 // refused writes the page of a callback whose state or code was not
 // accepted, with status 429 instead of status once its client failed too
-// often (ADR 0047). A callback that presents neither is not counted, like
+// often (ADR 0047). The caller reports only what the provider or the state
+// check refused, never an outage. A callback that presents neither is not counted, like
 // an API request without credentials, and nor is one that identified a user:
 // the 403 of a user whom ui.access does not list is not a failed
 // authentication.

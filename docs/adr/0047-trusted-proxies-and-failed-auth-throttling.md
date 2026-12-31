@@ -61,10 +61,10 @@ Where it applies, with one count for all three:
 |---|---|---|
 | `/v1` | a refused token or session cookie (`malformed`, `unknown`, `revoked`, `expired`) | no credentials at all (`missing`): an ordinary `401`, so a browser that loads the UI signed out is not throttled; `403` |
 | `/mcp` | a refused token | as `/v1`; the in-memory REST calls of an accepted request |
-| UI sign-in callback | a missing, expired or mismatched `state`, a missing code, a code the provider does not confirm (including when the provider cannot be reached) | neither `state` nor `code` presented; a sign-in the user cancelled; an error the provider returned; a user who is identified but not in `ui.access` (`403`: authenticated, not authorised) |
+| UI sign-in callback | a missing, expired or mismatched `state`, a missing code, a code the provider refuses (`bad_verification_code`, `invalid_grant`), an ID token that fails verification | an outage or misconfiguration of the provider (timeout, `5xx`, failed discovery or key fetch, `invalid_client`) and a cancelled request: the usual `502`; neither `state` nor `code` presented; a sign-in the user cancelled; an error the provider returned; a user who is identified but not in `ui.access` (`403`: authenticated, not authorised) |
 
-The callback shows its usual failure page, with status `429`. The admin UI treats a `429` on `GET /v1/me` as signed
-out, like the `401` it replaces. The re-check of an open event stream is not a request and is not counted.
+The callback shows its usual failure page, with status `429`. The admin UI and the CLI's event stream treat
+`429 too-many-failed-auth` like the `401` it replaces (signed out; no reconnect), and any other `429` as before. The re-check of an open event stream is not a request and is not counted.
 
 Code: `internal/authlimit/authlimit.go` (`Guard`), one instance shared by `internal/api` and `internal/webauth`.
 
@@ -91,7 +91,8 @@ Code: `internal/authlimit/authlimit.go` (`Guard`), one instance shared by `inter
 - No protection of the database against a flood of guesses (see above).
 - Without `http.trusted_proxies`, clients behind a proxy share one count: one that fails for the first time can get
   `429` instead of `401`.
-- A `/0` or too wide a prefix lets clients choose the address they are counted under.
+- A `/0` or too wide a prefix, or a listen port that is reachable around the proxy from a trusted address, lets
+  clients choose the address they are counted under.
 
 ### Open questions
 

@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eventPage, me, page } from '@/test/fixtures'
-import { mockApi, problem, renderApp } from '@/test/mock-api'
+import { mockApi, problem, problemWith, renderApp } from '@/test/mock-api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -24,7 +24,8 @@ describe('app shell', () => {
   })
 
   it('shows the sign-in page when the refused session is throttled (429)', async () => {
-    mockApi({ '/v1/me': problem(429, 'Too many failed authentications'), '/ui/auth/providers': providers })
+    const type = 'https://github.com/angelia-dev/spec/blob/main/docs/api.md#problem-too-many-failed-auth'
+    mockApi({ '/v1/me': problemWith(429, 'Too many failed authentications', { type }), '/ui/auth/providers': providers })
     renderApp()
     expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeInTheDocument()
   })
@@ -136,6 +137,13 @@ describe('app shell', () => {
     renderApp('/ui/watches')
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
     await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('sign out failed'))
+  })
+
+  it('reports a 429 of another kind instead of the sign-in page', async () => {
+    mockApi({ '/v1/me': problem(429, 'Too many requests'), '/ui/auth/providers': providers })
+    renderApp()
+    expect(await screen.findByText(/Too many requests/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Sign in/ })).not.toBeInTheDocument()
   })
 
   it('reports an API error that is not a 401', async () => {

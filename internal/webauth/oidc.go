@@ -166,6 +166,11 @@ func (o *OIDC) err(format string, a ...any) error {
 	return &ProviderError{provider: o.cfg.Name, msg: fmt.Sprintf(format, a...)}
 }
 
+// refusedErr is err for a refused code or ID token.
+func (o *OIDC) refusedErr(format string, a ...any) error {
+	return &ProviderError{provider: o.cfg.Name, msg: fmt.Sprintf(format, a...), refused: true}
+}
+
 // discover reads the provider's metadata once; a failure is retried at the
 // first sign-in after discoveryRetry.
 func (o *OIDC) discover(ctx context.Context) (*oidcDiscovered, error) {
@@ -282,6 +287,11 @@ func (c oidcClaims) verified() bool {
 	return s == "true" || s == `"true"`
 }
 
+// keysUnavailable starts go-oidc's error when the issuer's keys cannot be
+// fetched, which it does not type: the ID token was not judged.
+// TestOIDCOutageIsNotRefusal fails if an upgrade changes it.
+const keysUnavailable = "failed to verify signature: fetching keys"
+
 // Exchange implements [IdentityProvider]. It trades the code for the
 // tokens, verifies the ID token and reads the identity from its claims; the
 // access token and the refresh token, if any, are dropped.
@@ -303,10 +313,13 @@ func (o *OIDC) Exchange(ctx context.Context, code, codeVerifier, nonce string) (
 		if ctx.Err() != nil {
 			return Identity{}, fmt.Errorf("webauth: %s: ID token: %w", o.cfg.Name, ctx.Err())
 		}
-		return Identity{}, o.err("ID token refused: %s", cutText(err.Error(), 300))
+		if strings.HasPrefix(err.Error(), keysUnavailable) {
+			return Identity{}, o.err("ID token not verified: %s", cutText(err.Error(), 300))
+		}
+		return Identity{}, o.refusedErr("ID token refused: %s", cutText(err.Error(), 300))
 	}
 	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(nonce)) != 1 {
-		return Identity{}, o.err("ID token refused: the nonce does not match the sign-in")
+		return Identity{}, o.refusedErr("ID token refused: the nonce does not match the sign-in")
 	}
 	var c oidcClaims
 	if err := idt.Claims(&c); err != nil {
@@ -314,10 +327,10 @@ func (o *OIDC) Exchange(ctx context.Context, code, codeVerifier, nonce string) (
 	}
 	// OIDC Core §3.1.3.7: with several audiences, azp names the client.
 	if (len(idt.Audience) > 1 || c.AZP != "") && c.AZP != o.cfg.ClientID {
-		return Identity{}, o.err("ID token refused: it was issued to another party (azp)")
+		return Identity{}, o.refusedErr("ID token refused: it was issued to another party (azp)")
 	}
 	if !oidcSubjectRE.MatchString(idt.Subject) {
-		return Identity{}, o.err("ID token refused: its subject is empty, longer than 255 or not printable ASCII")
+		return Identity{}, o.refusedErr("ID token refused: its subject is empty, longer than 255 or not printable ASCII")
 	}
 	id := Identity{
 		Provider: o.cfg.Name, Subject: idt.Subject, Name: cutText(c.Name, 255), AvatarURL: safeURL(c.Picture),
@@ -342,6 +355,11 @@ func (o *OIDC) exchangeErr(ctx context.Context, err error) error {
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) {
 		if re.ErrorCode != "" {
+			// invalid_grant refuses the code or its PKCE verifier; the other
+			// codes are about the client's configuration or the server.
+			if re.ErrorCode == "invalid_grant" && (re.Response == nil || re.Response.StatusCode < http.StatusInternalServerError) {
+				return o.refusedErr("token exchange refused: %s", safeWord(re.ErrorCode))
+			}
 			return o.err("token exchange refused: %s", safeWord(re.ErrorCode))
 		}
 		if re.Response != nil {

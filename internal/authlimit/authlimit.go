@@ -62,7 +62,6 @@ type Guard struct {
 	proxies Proxies
 	metrics Metrics
 	log     *slog.Logger
-	now     func() time.Time
 	limit   *limiter
 }
 
@@ -74,7 +73,7 @@ func New(o Options) *Guard {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Guard{proxies: o.Proxies, metrics: o.Metrics, log: o.Logger, now: o.Now, limit: newLimiter(maxClients)}
+	return &Guard{proxies: o.Proxies, metrics: o.Metrics, log: o.Logger, limit: newLimiter(maxClients, o.Now)}
 }
 
 // Failed records that r presented credentials that were refused. throttled
@@ -92,7 +91,7 @@ func (g *Guard) Failed(r *http.Request, surface string, attrs ...slog.Attr) (ret
 	if !client.IsValid() {
 		return 0, false // an in-memory call: the network request it is part of counts
 	}
-	n, left := g.limit.fail(clientKey(client), g.now())
+	n, left := g.limit.fail(clientKey(client))
 	if n <= MaxFailures {
 		return 0, false
 	}
@@ -123,8 +122,10 @@ func clientKey(a netip.Addr) netip.Prefix {
 // limiter counts failures per client in fixed windows, each starting at the
 // client's first failure.
 type limiter struct {
+	max int
+	now func() time.Time // read under mu, so that windows stays in order
+
 	mu      sync.Mutex
-	max     int
 	clients map[netip.Prefix]*list.Element
 	// windows holds the *window values, oldest first: all windows last the
 	// same, so this is also the order in which they end.
@@ -137,25 +138,22 @@ type window struct {
 	n      int
 }
 
-func newLimiter(maxClients int) *limiter {
-	return &limiter{max: maxClients, clients: map[netip.Prefix]*list.Element{}, windows: list.New()}
+func newLimiter(maxClients int, now func() time.Time) *limiter {
+	return &limiter{max: maxClients, now: now, clients: map[netip.Prefix]*list.Element{}, windows: list.New()}
 }
 
-// fail counts one failure of client at now. It returns the failures of the
+// fail counts one failure of client. It returns the failures of the
 // client's window, this one included, and how long the window still lasts.
-func (l *limiter) fail(client netip.Prefix, now time.Time) (n int, left time.Duration) {
+func (l *limiter) fail(client netip.Prefix) (n int, left time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := l.now()
 	// Drop the windows that ended; each was added once, so this is
 	// constant work per failure on average.
 	for e := l.windows.Front(); e != nil && ended(e, now); e = l.windows.Front() {
 		l.drop(e)
 	}
 	e, ok := l.clients[client]
-	if ok && ended(e, now) { // behind a window whose caller read the clock later
-		l.drop(e)
-		ok = false
-	}
 	if !ok {
 		if l.windows.Len() >= l.max {
 			l.drop(l.windows.Front())
