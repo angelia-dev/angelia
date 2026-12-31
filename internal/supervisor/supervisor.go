@@ -49,6 +49,15 @@ type Supervisor struct {
 	Listen string
 	// Listener, if set, is used instead of listening on Listen.
 	Listener net.Listener
+	// MetricsHandler, if set, is served at GET /metrics by a second server
+	// on MetricsListen (or MetricsListener), which serves nothing else. It
+	// has the same timeouts and shutdown as the health server.
+	MetricsHandler http.Handler
+	// MetricsListen is the host:port of that server. Ignored when
+	// MetricsListener is set.
+	MetricsListen string
+	// MetricsListener, if set, is used instead of listening on MetricsListen.
+	MetricsListener net.Listener
 	// Ready gates /readyz. Nil means always ready.
 	Ready ReadyChecker
 	// DrainTimeout bounds shutdown; zero means DefaultDrainTimeout.
@@ -87,18 +96,38 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return fmt.Errorf("listen: %w", err)
 		}
 	}
+	var metricsLn net.Listener
+	if s.MetricsHandler != nil {
+		metricsLn = s.MetricsListener
+		if metricsLn == nil {
+			var err error
+			metricsLn, err = (&net.ListenConfig{}).Listen(ctx, "tcp", s.MetricsListen)
+			if err != nil {
+				_ = ln.Close()
+				return fmt.Errorf("metrics listen: %w", err)
+			}
+		}
+	}
 
 	writeTimeout := s.WriteTimeout
 	if writeTimeout <= 0 {
 		writeTimeout = DefaultWriteTimeout
 	}
 	var draining atomic.Bool
-	srv := &http.Server{
-		Handler:           s.handler(&draining, log),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      writeTimeout,
-		IdleTimeout:       60 * time.Second,
+	newServer := func(h http.Handler) *http.Server {
+		return &http.Server{
+			Handler:           h,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      writeTimeout,
+			IdleTimeout:       60 * time.Second,
+		}
+	}
+	servers := []server{{"health server", newServer(s.handler(&draining, log)), ln}}
+	if metricsLn != nil {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", s.MetricsHandler)
+		servers = append(servers, server{"metrics server", newServer(mux), metricsLn})
 	}
 
 	rootCtx, cancel := context.WithCancel(ctx)
@@ -124,13 +153,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	rolesDone := make(chan error, 1)
 	go func() { rolesDone <- g.Wait() }()
 
-	serveErr := make(chan error, 1)
-	go func() {
-		log.Info("health server listening", "addr", ln.Addr().String())
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serveErr <- fmt.Errorf("health server: %w", err)
-		}
-	}()
+	serveErr := make(chan error, len(servers))
+	for _, sv := range servers {
+		go func() {
+			log.Info(sv.name+" listening", "addr", sv.ln.Addr().String())
+			if err := sv.srv.Serve(sv.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serveErr <- fmt.Errorf("%s: %w", sv.name, err)
+			}
+		}()
+	}
 
 	var result error
 	var rolesFinished bool
@@ -141,8 +172,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	case result = <-serveErr:
 	}
 
-	// Single deadline for the whole shutdown. The health server stays up,
-	// reporting not ready, while the roles drain.
+	// Single deadline for the whole shutdown. The servers stay up while the
+	// roles drain, the health server reporting not ready.
 	draining.Store(true)
 	log.Info("shutting down", "drain_timeout", drain.String())
 	cancel()
@@ -158,11 +189,20 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 
-	if err := srv.Shutdown(dctx); err != nil {
-		_ = srv.Close()
-		log.Warn("health server did not shut down cleanly", "error", err)
+	for _, sv := range servers {
+		if err := sv.srv.Shutdown(dctx); err != nil {
+			_ = sv.srv.Close()
+			log.Warn(sv.name+" did not shut down cleanly", "error", err)
+		}
 	}
 	return result
+}
+
+// server is one HTTP server of the supervisor, with its listener.
+type server struct {
+	name string
+	srv  *http.Server
+	ln   net.Listener
 }
 
 func (s *Supervisor) handler(draining *atomic.Bool, log *slog.Logger) http.Handler {

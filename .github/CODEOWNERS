@@ -1,0 +1,36 @@
+# Sensitive paths: changes here need the maintainer's review (AGENTS.md, "Review").
+# This list replaces the `sensitive_paths` of the former graft.yaml (removed in #320)
+# and the corrections from docs/security.md, follow-up 3.
+
+# Secrets, network guard, plugin host
+/internal/secrets/          @mmornati
+/internal/netguard/         @mmornati
+/internal/plugin/           @mmornati
+
+# Authentication: API tokens, sessions, admin UI sign-in
+/internal/api/auth.go       @mmornati
+/internal/apitoken/         @mmornati
+/internal/authlimit/        @mmornati
+/internal/webauth/          @mmornati
+/internal/webui/            @mmornati
+
+# Sinks that sign requests or run commands
+/internal/sink/webhook/     @mmornati
+/internal/sink/exec/        @mmornati
+
+# Database migrations
+/internal/store/migrations/ @mmornati
+
+# Public contract (vendored from angelia-dev/spec)
+/api/                       @mmornati
+
+# Build, release, deployment and CI
+/.github/                   @mmornati
+/Dockerfile                 @mmornati
+/.goreleaser.yaml           @mmornati
+/deploy/                    @mmornati
+/go.mod                     @mmornati
+
+# Governance and security documentation
+/AGENTS.md                  @mmornati
+/docs/security.md           @mmornati

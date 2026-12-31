@@ -375,6 +375,9 @@ audit record of a create carries id, name, scope and creator only.
   be harmful today: the instance has no trusted-proxy setting, so behind a reverse proxy every client
   shares the proxy's address and one attacker would lock everyone out. Revisit with an
   `X-Forwarded-For` trust setting (a later story).
+  **Amended by [ADR 0047](0047-trusted-proxies-and-failed-auth-throttling.md) (2026-12-31):** a
+  client's further *failed* authentications get `429`, always; `http.trusted_proxies` only tells the clients
+  behind a proxy apart. Valid credentials are never refused, so the lockout described here cannot happen.
 - **No global in-flight cap on token lookups either: recorded as an accepted risk.** A cap (for example
   at most 64 concurrent store reads for not-yet-authenticated requests, the excess answered `503`) would
   bound database load under a flood, but it would also shed legitimate requests during that flood, and

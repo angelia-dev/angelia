@@ -1,6 +1,6 @@
 # ADR 0036: Release notes on source.Version
 
-- **Status:** Proposed (D31, D34 and D37 are for the maintainer; the answers below are the recommended ones of the spec)
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-25
 - **Story:** angelia-dev/angelia#83
 - **Amends:** [ADR 0006](0006-source-target-and-fetchstate.md)

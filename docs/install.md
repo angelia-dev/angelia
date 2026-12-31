@@ -17,8 +17,8 @@ is made on the instance, in [section 4](#4-create-your-first-api-token). These n
   `token list` and `token revoke`;
 - `angelia mcp` and the `/mcp` endpoint.
 
-These work without a token: `/healthz`, `/readyz` and `/metrics` on the listen address, `angelia serve`,
-`angelia config check`, `angelia healthcheck`, `angelia webhook secret new`, `angelia token generate`,
+These work without a token: `/healthz`, `/readyz` and `/metrics` (on the listen address, or on `metrics.listen` when set),
+`angelia serve`, `angelia config check`, `angelia healthcheck`, `angelia webhook secret new`, `angelia token generate`,
 `angelia token create --local`, `angelia version`, and push delivery configured from the watch file. To change what
 is watched, edit the watch file and restart the process, or use the API with a token.
 
@@ -39,6 +39,14 @@ is watched, edit the watch file and restart the process, or use the API with a t
 
 **In 0.2.0:** the pull API (consumers), the MCP server (`angelia mcp` and `/mcp`), API tokens and the `angelia token`
 commands, and the Postgres store (`postgres://` DSN) with the `full/` compose stack.
+
+### Upgrading from 0.3.0
+
+- **A watch limit applies.** `api.max_watches` is new and defaults to **1000**. An instance that already has
+  more watches keeps running all of them and can still update them, but cannot create another through the API
+  (`409 watch-limit-reached`). Set `api.max_watches` higher, or to `0` for no cap, before you upgrade if you
+  need to create more. See [Watch limit](configuration.md#watch-limit). Older releases refuse the key as unknown,
+  so remove it if you roll back.
 
 ### Upgrading from 0.2.0
 
@@ -130,7 +138,14 @@ sudo -u angelia angelia serve --config /etc/angelia/angelia.yaml --watches /etc/
 ```
 
 `serve` creates the database, applies the watch file and records the versions that exist today as the baseline, without
-events: you only hear about releases made after that. Then, from another terminal:
+events: you only hear about releases made after that.
+
+The database holds token hashes, sessions and sealed secrets. `serve` creates it (and its `-wal` and
+`-shm` files) with mode `0600`, like the key file. A database made by an earlier version keeps its mode;
+`serve` warns at start when group or others can read it, and `sudo chmod 600 /var/lib/angelia/angelia.db*`
+fixes it ([file permissions](configuration.md#file-permissions)).
+
+Then, from another terminal:
 
 ```sh
 curl -i http://127.0.0.1:8080/healthz        # 200

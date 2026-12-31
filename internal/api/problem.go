@@ -23,6 +23,7 @@ const (
 	SlugCrossOwnerReference  = "cross-owner-reference"
 	SlugSinkInUse            = "sink-in-use"
 	SlugSecretInUse          = "secret-in-use"
+	SlugWatchLimitReached    = "watch-limit-reached"
 	SlugSecretsKeyMissing    = "secrets-key-missing"
 	SlugSecretHostBinding    = "secret-host-binding-required"
 	SlugNotReplayable        = "not-replayable"
@@ -34,6 +35,7 @@ const (
 	SlugInternalError        = "internal-error"
 	SlugUnavailable          = "unavailable"
 	SlugPreconditionFailed   = "precondition-failed"
+	SlugTooManyFailedAuth    = "too-many-failed-auth"
 )
 
 // problemKinds gives each slug its status and fixed title.
@@ -50,6 +52,7 @@ var problemKinds = map[string]struct {
 	SlugCrossOwnerReference:  {http.StatusConflict, "Cross-owner reference"},
 	SlugSinkInUse:            {http.StatusConflict, "Sink in use"},
 	SlugSecretInUse:          {http.StatusConflict, "Secret in use"},
+	SlugWatchLimitReached:    {http.StatusConflict, "Watch limit reached"},
 	SlugSecretsKeyMissing:    {http.StatusUnprocessableEntity, "Secrets key missing"},
 	SlugSecretHostBinding:    {http.StatusUnprocessableEntity, "Secret host binding required"},
 	SlugNotReplayable:        {http.StatusConflict, "Not replayable"},
@@ -61,6 +64,7 @@ var problemKinds = map[string]struct {
 	SlugInternalError:        {http.StatusInternalServerError, "Internal error"},
 	SlugUnavailable:          {http.StatusServiceUnavailable, "Unavailable"},
 	SlugPreconditionFailed:   {http.StatusPreconditionFailed, "Precondition failed"},
+	SlugTooManyFailedAuth:    {http.StatusTooManyRequests, "Too many failed authentications"},
 }
 
 // ProblemDetail is an RFC 9457 problem detail. It is also the error the handlers

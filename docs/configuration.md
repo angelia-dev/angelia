@@ -15,6 +15,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 |---|---|---|---|
 | `instance.name` | `ANGELIA_INSTANCE_NAME` | `angelia` | `^[a-z0-9][a-z0-9.-]{0,62}$` |
 | `listen` | `ANGELIA_LISTEN` | `:8080` | `host:port` |
+| `metrics.listen` | `ANGELIA_METRICS_LISTEN` | empty (`/metrics` is on `listen`) | `host:port`, different from `listen`: a separate address that serves only `/metrics`; see [Metrics](operations/metrics.md#separate-listen-address) |
 | `database.dsn` | `ANGELIA_DATABASE_DSN` | `sqlite:///var/lib/angelia/angelia.db` | `sqlite://`, `postgres://`, `postgresql://` URL; see [Database](#database) |
 | `roles` | `ANGELIA_ROLES` (comma-separated) | `[all]` | `api`, `scheduler`, `worker`, `dispatcher`, `all` |
 | `secrets.key_file` | `ANGELIA_SECRETS_KEY_FILE` | empty | path to the key file; see [Stored secrets](#stored-secrets) |
@@ -26,6 +27,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 | `http.allow_networks` | `ANGELIA_HTTP_ALLOW_NETWORKS` (comma-separated) | empty | list of CIDR prefixes (`10.0.0.0/8`, `fd00::/8`); see [Outgoing HTTP](#outgoing-http-and-private-networks) |
 | `http.allow_private_hosts` | `ANGELIA_HTTP_ALLOW_PRIVATE_HOSTS` (comma-separated) | empty | list of at most 64 exact lower-case host names, no wildcard, IP address, port or trailing dot; see [Outgoing HTTP](#outgoing-http-and-private-networks) |
 | `http.allow_http_hosts` | `ANGELIA_HTTP_ALLOW_HTTP_HOSTS` (comma-separated) | empty | list of lower-case host names or IPv4 addresses, no scheme or port |
+| `http.trusted_proxies` | `ANGELIA_HTTP_TRUSTED_PROXIES` (comma-separated) | empty | list of CIDR prefixes or IP addresses of the reverse proxies in front of Angelia (`10.0.0.0/8`, `192.0.2.7`); see [Trusted proxies](#failed-authentications-and-trusted-proxies) |
 | `sources.<name>.kind` | none | empty (the key is the kind) | a built-in source kind other than `http-json` and `http-regex` (for a private Go proxy, `go-proxy`: [Go proxy](private-registries.md#go-proxy-athens-artifactory-nexus)); makes the key a [named instance](private-registries.md#several-registries-of-one-kind), such as `sources.npm-internal.kind: npm` |
 | `sources.<kind>.base_url` | `ANGELIA_SOURCES_<KIND>_BASE_URL` | empty | absolute http(s) URL; for `oci` a bare origin (no path), which pins the source to that registry: without it the built-in `oci` fetches, anonymously, from the registry named in each image |
 | `sources.<name>.api` | none | `json` | `pypi` sources only: `json` (the PyPI JSON API) or `simple` (the Simple API, PEP 503 / PEP 691, for pypiserver); see [pypiserver](private-registries.md#pypiserver-and-other-simple-api-only-indexes) |
@@ -42,6 +44,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 | `exec.commands.<name>` | none | empty | a command an [exec sink](exec.md) may run: `argv` (required; `argv[0]` an absolute path, no shell), `dir`, `env` (names, never `ANGELIA_`), `timeout` (`1s` to `12s`, default `10s`), `max_concurrent` (1 to 8, default 1). Linux and macOS only; without a command the `exec` sink kind does not exist |
 | `api.allowed_env` | none | empty | list of environment variable names; never a name starting with `ANGELIA_` |
 | `api.bootstrap_token_file` | `ANGELIA_API_BOOTSTRAP_TOKEN_FILE` | empty | path of a file holding one API token, stored as the first admin token; see [API tokens](#api-tokens) |
+| `api.max_watches` | none | `1000` | whole number, `0` or more; `0` means no cap; see [Watch limit](#watch-limit) |
 | `ui.public_url` | none | empty | `https://host[:port]`, no path; `http://` only for a loopback host |
 | `ui.github.client_id` | none | empty | the client id of a GitHub OAuth App; `ui.github` is optional when `ui.oidc` lists a provider |
 | `ui.github.client_secret_env` | none | empty | name of the environment variable holding the client secret |
@@ -76,8 +79,10 @@ Check a configuration with `angelia config check [--config FILE]`.
   API) may name a variable starting with `ANGELIA_`. Those variables hold the instance's own settings,
   among them the secrets key `ANGELIA_SECRETS_KEY`, which a reference would otherwise send to a remote host
   as a token. Such a name fails the check with `names starting with ANGELIA_ are always refused`.
-- `roles`: `all` cannot be combined with other roles; duplicates are removed. `listen` port is 1-65535.
+- `roles`: `all` cannot be combined with other roles; duplicates are removed. `listen` and `metrics.listen` ports are 1-65535.
   A sqlite DSN needs a path, a postgres DSN a host.
+- `metrics.listen` is refused when it is the same address as `listen`: the same port, with the same host or
+  with either host empty, `0.0.0.0` or `::`. Unlike `listen`, it may be empty, which means unset.
 - `sources.<kind>.auth` authenticates requests to a private registry or mirror with a **stored secret**, bound
   to the host of the source's `base_url`; see [Private registries and mirrors](private-registries.md). At most
   one of `token_env` and `auth` is set. `token_env` authenticates `pypi`, `npm`, `go-proxy` and `maven` (as
@@ -125,7 +130,7 @@ On SQLite, run one process.
 - **Roles that scale out.** `scheduler` and `dispatcher` run in as many processes as you like: each lease call
   takes a disjoint set of due targets or deliveries (`FOR UPDATE SKIP LOCKED`), a target is never checked by
   two processes at once, and a process that dies loses its leases when they expire. `api` scales out too: it
-  reads the database. Each process needs its own `listen` address or host.
+  reads the database. Each process needs its own `listen` (and, when set, `metrics.listen`) address or host.
 - **Rate limits are per process.** `http.host_limits` and the built-in budgets apply in each process
   ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md) §7). With N processes running `scheduler`, a
   registry can receive N times the configured rate: divide the limits by N.
@@ -358,7 +363,9 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
 - Every request needs a bearer token: an API token (`ang_…`, [ADR 0030](adr/0030-api-tokens.md))
   with one scope, `read`, `write` or `admin`, sent as `Authorization: Bearer <token>`. The server
   stores a SHA-256 hash of each token, never the token. A missing, malformed, unknown, revoked or
-  expired token gets the same `401 unauthorized`; a scope that is too low gets `403 forbidden`.
+  expired token gets the same `401 unauthorized` (after too many failures,
+  [`429 too-many-failed-auth`](#failed-authentications-and-trusted-proxies)); a scope that is too low gets
+  `403 forbidden`.
   The health, readiness and metrics routes need no token.
 - Tokens are managed under `/v1/tokens` with an `admin` token: `POST` creates one and returns it
   **once**, in the `201` body only (store it then; it cannot be read again); `GET` lists or reads
@@ -373,7 +380,8 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
 - Bodies are limited to 1 MiB (`413 payload-too-large`). While the process drains, the API answers
   `503 unavailable` with `Retry-After: 5`, and open event streams are closed.
 - Each request writes one `api request` record to the log with its request id, method, path, route,
-  status, size, duration, principal (the token's id), scope and `token_name`. A `401` record has
+  status, size, duration, principal (the token's id), scope and `token_name`. A `401` record (or `429`,
+  [below](#failed-authentications-and-trusted-proxies)) has
   `auth_failure` instead (`missing`, `malformed`, `unknown`, `revoked` or `expired`), plus the
   `token_id` for `revoked` and `expired` only, so that an old token still in use can be found;
   `angelia_api_auth_failures_total` counts the same reasons. Headers, the query string and bodies
@@ -381,6 +389,63 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
   Replays, secret writes, token creates and revocations, and consumer creates, filter changes and
   deletes also write an `api audit` record (with the actor's token id and name; never a token or a
   hash); consumer acks are frequent and are only in the access log.
+
+### Failed authentications and trusted proxies
+
+A client that presents refused credentials more than 20 times within a minute gets
+`429 too-many-failed-auth` with `Retry-After` instead of `401` for its further failures, until the minute
+that began with its first failure ends ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)).
+This covers `/v1`, `/mcp` and the admin UI's sign-in callback (which shows its usual page), with one count per
+client for all three. An IPv6 client is counted by its `/64`.
+
+- **Valid credentials are never refused**, whatever the client's address did before. A request without any
+  credentials is an ordinary `401` and is not counted.
+- It does not make a guess cheaper for the instance: each one is still looked up. Limit the request rate at the
+  reverse proxy if you need that.
+- Counts are in memory, per process; there is no setting for the limit. Throttled requests are counted by
+  [`angelia_auth_throttled_total`](operations/metrics.md#metrics), and the first one of a client's window writes an
+  `api audit` record with `action=auth.throttled`. Neither holds the client's address.
+
+By default the client is the TCP peer, so all clients behind a reverse proxy share one count. List the proxy to
+tell them apart:
+
+```yaml
+http:
+  trusted_proxies: [192.0.2.7]   # the proxy's own address, or a subnet that holds only proxies
+```
+
+- `X-Forwarded-For` is read only when the peer is in the list, from the right: the client is the first address
+  that is not itself in the list. Whatever the client wrote further left is ignored. List every proxy of a chain.
+- The proxy must append the peer's address to `X-Forwarded-For` or replace the header; if it passes the client's
+  own header through unchanged, clients can choose their address.
+- List the proxy's exact address, or a subnet dedicated to the proxies, not a network that clients or other
+  services are in: every address in the list can name any client it likes.
+- The `listen` port must not be reachable around the proxy: a client that connects from a listed address, or through
+  something else that has one (a published container port behind the same gateway, for example), can forge the header.
+- `config check` warns about a `/0` prefix, and refuses
+  host names, ports, zones and IPv4-mapped IPv6 addresses.
+
+### Watch limit
+
+Each watch adds requests to an upstream, so `api.max_watches` (default `1000`, `0` = no cap) limits how many
+watches a `write` token can create:
+
+```yaml
+api:
+  max_watches: 5000
+```
+
+- A `PUT /v1/watches/{name}` that would **create** a watch when the instance already has that many or more
+  gets `409 watch-limit-reached` and writes nothing, also with `dry_run=true`. The admin UI shows the reason
+  in the watch form, and the MCP tool `add_watch` returns the same problem.
+- Every watch counts, those of the watch file and of `angelia serve --watches` included. The watch file is
+  never refused, so it can take the instance above the limit.
+- Updating or adopting an existing watch is never refused, even above the limit. Deleting one frees its place.
+- The limit is per instance, not per token, and applies to `admin` tokens too. It is checked in the
+  transaction that inserts the watch, so concurrent creates cannot pass it. Replicas sharing a Postgres
+  database should have the same value: each applies its own.
+- `angelia apply` sends its watches one at a time and deletes after it creates, so near the limit it can stop
+  part way, also with `--prune`, and its `--dry-run` checks each watch against the current count only.
 
 ## Admin UI
 
@@ -781,6 +846,12 @@ when the group can read it. Ownership is not checked. Working settings:
 - **Docker Compose:** file secrets are bind mounts that keep the host file's mode and owner: `chown 65532`
   (the distroless nonroot user) and `chmod 0400` the host file.
 
+**The SQLite database** holds token hashes, sessions and sealed secrets; its expected mode is `0600`,
+owned by the user running `serve`. A new database file is created `0600` whatever the umask, and SQLite
+gives its `-wal` and `-shm` files the same mode. The mode of an existing file is never changed: `serve`
+logs a warning at start when one of the three is readable by group or others. Fix it with
+`chmod 600 angelia.db*`.
+
 ### Without a key
 
 Every role checks the key at startup, since all roles share the store.
@@ -823,7 +894,7 @@ The startup check reads the store named by `database.dsn`, SQLite or Postgres, w
   - `/healthz` returns 200 while the process is up.
   - `/readyz` returns 503 until the instance is ready (database reachable, migrations applied) and again as soon as shutdown starts, so load balancers stop sending new work.
   - The container image's HEALTHCHECK runs `angelia healthcheck` (GET `http://127.0.0.1:8080/healthz`, exit 0 on a 2xx answer, 1 otherwise). Use `--url` when `listen` uses another port. See [deploy/compose](../deploy/compose/README.md).
-- The same address serves Prometheus metrics at `/metrics` (see [operations/metrics.md](operations/metrics.md)); `--metrics=false` turns it off.
+- The same address serves Prometheus metrics at `/metrics`, unless `metrics.listen` moves them to their own address (see [operations/metrics.md](operations/metrics.md)); `--metrics=false` turns them off.
 - On SIGTERM or SIGINT the roles are cancelled and get `--drain-timeout` (default 25s) in total to finish or release in-flight work, then the process exits 0. If they do not stop in time, or a role fails or exits on its own, the process exits non-zero. Keep the drain timeout below the Kubernetes `terminationGracePeriodSeconds` (30s by default).
 
 ## Tracing

@@ -41,13 +41,13 @@ func (p *fakeProvider) AuthCodeURL(_ context.Context, state, challenge, nonce st
 func (p *fakeProvider) Exchange(_ context.Context, code, verifier, nonce string) (Identity, error) {
 	p.verifier = verifier
 	if nonce != p.nonce {
-		return Identity{}, &ProviderError{msg: "nonce"}
+		return Identity{}, &ProviderError{msg: "nonce", refused: true}
 	}
 	if p.err != nil {
 		return Identity{}, p.err
 	}
 	if code != "good" {
-		return Identity{}, &ProviderError{msg: "bad code"}
+		return Identity{}, &ProviderError{msg: "bad code", refused: true}
 	}
 	return p.id, nil
 }

@@ -67,7 +67,12 @@ func Backup(ctx context.Context, src, out string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: %w", err)
 	}
-	if err := f.Close(); err != nil {
+	// The umask may have removed owner bits.
+	err = f.Chmod(0o600)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		_ = os.Remove(out)
 		return 0, fmt.Errorf("store: %w", err)
 	}

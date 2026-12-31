@@ -334,3 +334,12 @@ func consumerFromRow(r Consumer) store.Consumer {
 		AckedAt: fromNullMillis(r.AckedAt), CreatedAt: fromMillis(r.CreatedAt), UpdatedAt: fromMillis(r.UpdatedAt),
 	}
 }
+
+// CountWatches implements [store.APITx].
+func (o txOps) CountWatches(ctx context.Context) (int64, error) {
+	n, err := o.q.CountWatches(ctx)
+	if err != nil {
+		return 0, wrap(err, "count watches", "")
+	}
+	return n, nil
+}

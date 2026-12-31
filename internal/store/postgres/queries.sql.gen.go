@@ -295,6 +295,17 @@ func (q *Queries) CountSecretsByKeyID(ctx context.Context) ([]CountSecretsByKeyI
 	return items, nil
 }
 
+const countWatches = `-- name: CountWatches :one
+SELECT count(*) FROM watch
+`
+
+func (q *Queries) CountWatches(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWatches)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAPIToken = `-- name: CreateAPIToken :exec
 
 INSERT INTO api_token (id, name, scope, hash, created_at, created_by, expires_at, last_used_at, revoked_at, revoked_by)

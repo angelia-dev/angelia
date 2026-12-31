@@ -1,6 +1,6 @@
 # Metrics
 
-`angelia serve` exposes Prometheus metrics at `GET /metrics` on the `listen` address, next to `/healthz` and `/readyz` ([ADR 0019](../adr/0019-prometheus-metrics-on-the-listen-address.md)). `--metrics=false` turns the endpoint off.
+`angelia serve` exposes Prometheus metrics at `GET /metrics` on the `listen` address, next to `/healthz` and `/readyz`, or on [its own address](#separate-listen-address) when `metrics.listen` is set ([ADR 0019](../adr/0019-prometheus-metrics-on-the-listen-address.md)). `--metrics=false` turns the endpoint off.
 
 ```yaml
 scrape_configs:
@@ -9,7 +9,26 @@ scrape_configs:
       - targets: ["angelia:8080"]
 ```
 
-The endpoint has no authentication, like the probes. It carries no secrets, package names, watch names or URLs (see [Cardinality](#cardinality)), but it does reveal host names of upstream registries and queue sizes: do not publish it to the internet. Restrict it with a network policy or a reverse proxy, as you would the probes.
+The endpoint has no authentication, like the probes. It carries no secrets, package names, watch names or URLs (see [Cardinality](#cardinality)), but it does reveal host names of upstream registries and queue sizes: do not publish it to the internet. Set `metrics.listen`, or restrict it with a network policy or a reverse proxy, as you would the probes.
+
+## Separate listen address
+
+When the `listen` address is public, move the metrics to an address only Prometheus can reach ([configuration](../configuration.md), env `ANGELIA_METRICS_LISTEN`):
+
+```yaml
+listen: ":8080"
+metrics:
+  listen: "127.0.0.1:9090"   # in a container: ":9090", and do not publish the port
+```
+
+- `/metrics` is then served only there, and the `listen` address answers `404` for it. That server serves nothing else: `/healthz` and `/readyz` stay on `listen`.
+- It works with every `--roles` selection. If the address cannot be bound, `serve` fails at start.
+- It has no authentication either, and no TLS: bind it to an internal interface or protect it with a network policy.
+- `--metrics=false` turns metrics off; nothing listens on `metrics.listen` then.
+
+Point the scrape target at the metrics port (`angelia:9090` in the example above with `":9090"`).
+
+## Grafana
 
 A Grafana dashboard is in [`deploy/grafana/angelia.json`](../../deploy/grafana/angelia.json) (import it, then pick your Prometheus data source).
 
@@ -25,7 +44,8 @@ A Grafana dashboard is in [`deploy/grafana/angelia.json`](../../deploy/grafana/a
 | `angelia_build_info` | gauge | `version` | Always 1. |
 | `angelia_scheduler_due_targets` | gauge | none | Targets due for a check and not leased, counted by the scheduler at most once per poll interval (1 s). A backlog that keeps growing means the scheduler cannot keep up. |
 | `angelia_api_event_streams` | gauge | none | Open event streams (`GET /v1/events/stream`) of this process. The api role refuses a stream above its limit (1,000) with `503 unavailable` and `Retry-After`; a value near the limit means agents hold many streams open. Per process: sum it across api instances. |
-| `angelia_api_auth_failures_total` | counter | `reason` | API requests refused with `401` by this process ([ADR 0030](../adr/0030-api-tokens.md) T10, T11). `reason` is `missing` (no `Authorization` header), `malformed` (not one `Bearer` token, or a token that fails the `ang_` format or its checksum), `unknown` (no token has this id, or the secret does not match), `revoked` or `expired` (the secret matched, but the token is revoked or past its `expires_at`: something still uses an old token). Each request counts once; an open event stream that its re-check closes does not count. Every reason starts at 0. A steady rate of `unknown` means someone is guessing; the access log record of each `401` carries `auth_failure`, and the token id for `revoked` and `expired`. |
+| `angelia_api_auth_failures_total` | counter | `reason` | API requests whose authentication this process refused ([ADR 0030](../adr/0030-api-tokens.md) T10, T11): with `401`, or with `429` once the client is throttled (next row). `reason` is `missing` (no `Authorization` header), `malformed` (not one `Bearer` token, or a token that fails the `ang_` format or its checksum), `unknown` (no token has this id, or the secret does not match), `revoked` or `expired` (the secret matched, but the token is revoked or past its `expires_at`: something still uses an old token). Each request counts once; an open event stream that its re-check closes does not count. Every reason starts at 0. A steady rate of `unknown` means someone is guessing; the access log record of each such request carries `auth_failure`, and the token id for `revoked` and `expired`. |
+| `angelia_auth_throttled_total` | counter | `surface` | Failed authentications that this process answered with `429` because their client had already failed 20 times within a minute ([ADR 0047](../adr/0047-trusted-proxies-and-failed-auth-throttling.md), [Failed authentications](../configuration.md#failed-authentications-and-trusted-proxies)). `surface` is `api` (`/v1`), `mcp` (`/mcp`) or `ui_sign_in` (the admin UI's sign-in callback). Every surface starts at 0. Requests with valid credentials are never throttled. There is no label for the client's address; the first throttled request of each client's window writes an `api audit` record with `action=auth.throttled`. Behind a proxy that is not in `http.trusted_proxies`, all clients count as one. |
 | `angelia_ui_logins_total` | counter | `provider`, `result` | Admin UI sign-ins handled by this process ([Admin UI sign-in](../configuration.md#admin-ui-sign-in), ADR 0033). `provider` is `github` or the `name` of a `ui.oidc` provider (anything else counts as `other`). `result` is `success` (a session was created), `not_authorised` (the provider identified the user, but no `ui.access` entry gives a role), `identity_mismatch` (a `github_user` entry matched the login, or an `email` entry the verified address, but it is pinned to another account id: a renamed or re-registered login, or an address moved to another account), `invalid_state` (the sign-in cookie or the callback's `state` is missing, expired or does not match), `cancelled` (the user declined at the provider), `provider_error` (the provider returned an error or could not be reached, or the code exchange, the user lookup or the ID token check failed: wrong nonce, audience, issuer, signature or expiry) or `error` (the store failed). Every pair starts at 0. A rise of `identity_mismatch` or `invalid_state` deserves a look at the logs, which name the login and account id. |
 | `angelia_check_lag_seconds` | histogram | none | How late each check started: lease time minus the time the target was due. This is the due-to-check delay of Phase 0 benchmark 1, whose target is P95 below 2 minutes; buckets at 0.5 s to 1 h, with 60, 90, 120, 180, 240 and 300 s around the target. |
 | `angelia_source_fetches_total` | counter | `source`, `result` | Source fetches. `source` is the source kind (`pypi`, `npm`, `github-release`, ...), never the name of a [named instance](../private-registries.md#several-registries-of-one-kind): instances of one kind share a series, which keeps the cardinality bounded. `result` is `ok` (new data), `not_modified` (the server answered 304; for `github-release`, the tags probe answered 304 and the releases listing was not needed, or answered 304 too, [ADR 0046](../adr/0046-github-release-change-detection.md)), `rate_limited` (429, or a rate limit with a reset time), `canceled` (shutdown, not a failure of the source) or `error`. |
@@ -42,7 +62,7 @@ A Grafana dashboard is in [`deploy/grafana/angelia.json`](../../deploy/grafana/a
 | `angelia_deliveries` | gauge | `status` | Delivery rows in the store: `pending`, `in_flight`, `delivered`, `dead`. Read from the store at scrape time (cached for 10 s), so it is the same on every process that shares the database. Delivered and dead rows disappear with their event when history is pruned. |
 | `angelia_dlq_size` | gauge | none | The dead-letter size: deliveries that gave up and are still in the store. Same value as `angelia_deliveries{status="dead"}`. |
 
-`angelia_deliveries` and `angelia_dlq_size` appear in a process that has a store; `angelia_host_demand_rps` in a process that runs the scheduler; `angelia_api_event_streams`, `angelia_api_auth_failures_total` and `angelia_ui_logins_total` in every process (0 without the api role); the others in every process that runs the matching role.
+`angelia_deliveries` and `angelia_dlq_size` appear in a process that has a store; `angelia_host_demand_rps` in a process that runs the scheduler; `angelia_api_event_streams`, `angelia_api_auth_failures_total`, `angelia_auth_throttled_total` and `angelia_ui_logins_total` in every process (0 without the api role); the others in every process that runs the matching role.
 
 ## Useful queries
 
@@ -89,6 +109,6 @@ Alert ideas: `max(angelia_dlq_size) > 0` for 15 minutes, `histogram_quantile(0.9
 
 ## Cardinality
 
-The label sets are closed: `source` is a registered source kind, `result`, `outcome`, `status`, `bucket`, `origin`, `reason`, `class` and `kind` are fixed lists, `host` comes from the rate-limit table plus `other`, so sink and webhook hosts (which can contain secrets) never appear unless the operator lists one in `http.host_limits.hosts`: a listed host is a label value by the operator's choice (ADR 0027 §8). No label carries a package, repository, watch, target, subscription or sink name, and there is no setting to add one: per-package series would grow with the watch list (tens of thousands of series for 10,000 watches). Use the API or the logs to look at one package.
+The label sets are closed: `source` is a registered source kind, `result`, `outcome`, `status`, `bucket`, `origin`, `reason`, `surface`, `class` and `kind` are fixed lists, `host` comes from the rate-limit table plus `other`, so sink and webhook hosts (which can contain secrets) never appear unless the operator lists one in `http.host_limits.hosts`: a listed host is a label value by the operator's choice (ADR 0027 §8). No label carries a package, repository, watch, target, subscription or sink name, and there is no setting to add one: per-package series would grow with the watch list (tens of thousands of series for 10,000 watches). Use the API or the logs to look at one package.
 
 A source kind that has never fetched has no series yet; use `absent()` or `or vector(0)` in alerts accordingly.

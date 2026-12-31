@@ -1,6 +1,6 @@
 # ADR 0015: Release events are built in-house as plain structs; the outbox is the delivery rows; events are immutable in the schema
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#106
 

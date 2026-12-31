@@ -18,7 +18,7 @@ on the raw frames that `angelia mcp` writes to stdout. The design is [ADR 0029](
 | `list_watches` | One page of watches (name, source, coordinates, labels, interval, scheme). `limit` 1–100, default 50; `cursor`, `source`, `label` as in the API. | `GET /v1/watches` | `read` |
 | `latest_version` | The greatest upstream version of a watch by its version scheme, not yanked, not removed upstream, final releases only unless `include_prerelease`. The watch's policy does not apply. | `GET /v1/watches/{name}/versions` (up to 10 pages) | `read` |
 | `events_since` | Release events oldest first: either `after` (the previous `next_after`) with the filters `watch`, `type`, `source`, or `consumer` alone. `limit` 1–100, default 20. Returns `items`, `next_after`, `has_more` as the API does. Reading never acknowledges. | `GET /v1/events` | `read` |
-| `add_watch` | Creates a watch (the keys of a watch `PUT` plus `name`). Create-only: an identical existing watch gives `change: unchanged`; a different one is an error and nothing is written. | `GET`, then `PUT /v1/watches/{name}` (a dry run when the name is taken) | `write`; `admin` for `http-json` and `http-regex` |
+| `add_watch` | Creates a watch (the keys of a watch `PUT` plus `name`). Create-only: an identical existing watch gives `change: unchanged`; a different one is an error and nothing is written. At the instance's [watch limit](configuration.md#watch-limit), a new watch gets the API's `409 watch-limit-reached`. | `GET`, then `PUT /v1/watches/{name}` (a dry run when the name is taken) | `write`; `admin` for `http-json` and `http-regex` |
 | `ack_event` | Moves a named consumer's cursor forward to `seq` or to the event `event_id`; safe to repeat. The consumer must exist: the tools do not create consumers. | `POST /v1/consumers/{name}/ack` | `write` |
 
 Every token can list every tool. A call above the token's scope is a tool error carrying the REST problem,
@@ -110,7 +110,9 @@ role runs. A generic client configuration:
 ```
 
 - **Authentication.** The same bearer API tokens as `/v1/`, checked before any MCP processing: a missing,
-  malformed or unknown token, or one with no scope, gets `401` with the same `WWW-Authenticate` challenge.
+  malformed or unknown token, or one with no scope, gets `401` with the same `WWW-Authenticate` challenge,
+  or `429` with `Retry-After` once its client has failed too often
+  ([Failed authentications](configuration.md#failed-authentications-and-trusted-proxies)).
   There is no MCP OAuth authorization or protected-resource metadata.
 - **Scopes per tool call.** Each tool call makes its REST calls in memory, through the REST pipeline, with
   exactly the request's `Authorization` header. A `read` token can list every tool and call the reads;
@@ -129,7 +131,7 @@ role runs. A generic client configuration:
 - **Limits.** Bodies above 1 MiB get `413`, with or without `Content-Length`. While the instance drains,
   a new `/mcp` request gets `503` with `Retry-After`, like `/v1/`; a request already accepted completes
   its REST calls.
-- **Error bodies.** The refusals above (`401`, `403` for `Origin`, `405`, `400` for a batch, `413`, `503`)
+- **Error bodies.** The refusals above (`401`, `403` for `Origin`, `405`, `400` for a batch, `413`, `429`, `503`)
   are problem documents (`application/problem+json`). The SDK's own refusals are `text/plain`: the
   DNS-rebinding `403`, and the `400` for an unknown method or malformed JSON-RPC.
 - **Logging.** One access-log record per `/mcp` request (`route: /mcp`, the principal, the status), and one

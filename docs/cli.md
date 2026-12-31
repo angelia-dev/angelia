@@ -327,7 +327,8 @@ of stream, 5xx and 429 answers (honouring `Retry-After`), resuming after the
 last event seen, and prints one `reconnecting in ...` line on stderr each time.
 The wait is the server's `retry:` hint, clamped to 100 ms-5 min. A connection
 silent for 45 s (three keep-alives) is dropped and reopened. Other 4xx answers
-(401, 403, 410) end the command. Ctrl-C stops it. `--no-reconnect` exits when
+(401, 403, 410) end the command, and so does `429 too-many-failed-auth`, which
+the server sends instead of a `401` after too many failures. Ctrl-C stops it. `--no-reconnect` exits when
 the stream ends.
 
 `--all` of `event list` and the other lists stops with an error when the server
@@ -479,14 +480,18 @@ as for the other commands ([connection](#connection): `--server`, `--token`, `AN
 
 ```
 angelia backup  --out FILE            [--config FILE]
-angelia restore --from FILE [--force] [--config FILE]
+angelia restore --from FILE [--force] [--revoke-sessions] [--config FILE]
 ```
 
 Instance-side, like `token create --local`: both read `database.dsn` from the instance configuration and
 do not use the API. `backup` writes a checked SQLite snapshot while `serve` runs; `restore` is offline
 (stop `serve` first) and replaces the database only with `--force`. On Postgres both point to
-`pg_dump`/`pg_restore`. The secrets key is not in the database: back it up separately. See
-[Backup and restore](operations/backup.md).
+`pg_dump`/`pg_restore`. The secrets key is not in the database: back it up separately.
+
+A restore brings back API tokens and UI sessions revoked since the snapshot. `restore` prints how many
+are active and warns about it; `--revoke-sessions` ends every UI session. Tokens are left alone: check
+them with `angelia token list` and revoke them with `angelia token revoke ID|NAME`. See
+[Backup and restore](operations/backup.md#revoked-tokens-and-sessions-come-back).
 
 ## Output
 

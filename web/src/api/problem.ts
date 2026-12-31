@@ -44,6 +44,14 @@ export async function unwrapVersioned<T>(call: Promise<Result<T>>): Promise<Vers
   return { data, etag: response.headers.get('ETag') ?? undefined }
 }
 
+/** A `401`, or the `429 too-many-failed-auth` that replaces it after too many failures (ADR 0047). */
+export function isUnauthenticated(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.status === 401 || (err.status === 429 && !!err.problem?.type?.endsWith('#problem-too-many-failed-auth')))
+  )
+}
+
 /** A conditional write refused with `412 precondition-failed`. */
 export function isPreconditionFailed(err: unknown): boolean {
   return err instanceof ApiError && err.status === 412

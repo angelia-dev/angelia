@@ -1,6 +1,6 @@
 # ADR 0006: Source Target, FetchState and error contract
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#50
 - **Amended by:** [ADR 0021](0021-source-canonical-target.md) (optional `Canonicalizer`: the canonical target is the coalescing key)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/angelia-dev/angelia/internal/authlimit"
 	"github.com/angelia-dev/angelia/internal/buildinfo"
 	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/secrets"
@@ -64,12 +65,17 @@ type Options struct {
 	// lifetime and, once it drains, cancels its context and waits for it to
 	// return, so that it can write what it holds. An error ends the role.
 	AuthLoop func(ctx context.Context) error
+	// AuthLimit throttles failed authentications per client address (ADR
+	// 0047): above its limit, a refused credential gets 429 instead of 401.
+	// The sign-in handler (UIAuth) shares it. Nil: always 401.
+	AuthLimit *authlimit.Guard
 	// Sources validates watch coordinates (no I/O), as for the watch file.
 	Sources *source.Registry
 	// Plugins is the catalogue of GET /v1/plugins: every usable source and
 	// sink kind, built-in or installed.
 	Plugins []PluginInfo
-	// API is the instance configuration's api section (api.allowed_env).
+	// API is the instance configuration's api section (api.allowed_env,
+	// api.max_watches; the zero value caps nothing).
 	API config.API
 	// Secrets seals the values of /v1/secrets; nil means no key is
 	// configured, and a write gets 422 secrets-key-missing.
@@ -263,7 +269,7 @@ type reqState struct {
 	// session is the session cookie's value when the request has no
 	// Authorization header (ADR 0033 §6); never logged.
 	session string
-	// authFailure is why the request got 401 (AuthReason*), and failedID
+	// authFailure is why the request got 401 or 429 (AuthReason*), and failedID
 	// the token id when the hash matched (revoked or expired), for the
 	// access log.
 	authFailure string
@@ -349,12 +355,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if token == "" && st.session == "" {
-		reason := AuthReasonMissing
 		if sent {
-			reason = AuthReasonMalformed
+			s.refuseCredential(rec, r, st, AuthReasonMalformed, "")
+			return
 		}
-		s.authFailed(st, reason, "")
-		unauthorized(sent).write(rec, r)
+		// Nothing was presented, so nothing was guessed: never throttled
+		// (a browser loads the UI signed out this way).
+		s.authFailed(st, AuthReasonMissing, "")
+		unauthorized(false).write(rec, r)
 		return
 	}
 	// Counted from here until ServeHTTP returns, so that the api role's
@@ -371,8 +379,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &f) {
 			reason, id = f.FailureReason()
 		}
-		s.authFailed(st, reason, id)
-		unauthorized(true).write(rec, r)
+		s.refuseCredential(rec, r, st, reason, id)
 		return
 	case err != nil && r.Context().Err() != nil:
 		// The client went away during the lookup (context.Canceled):
@@ -384,8 +391,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		problem(SlugInternalError, "internal error; see the server log for request %s", st.id).write(rec, r)
 		return
 	case p.Scope < ScopeRead:
-		s.authFailed(st, AuthReasonUnknown, "")
-		unauthorized(true).write(rec, r)
+		s.refuseCredential(rec, r, st, AuthReasonUnknown, "")
 		return
 	}
 	principal = p

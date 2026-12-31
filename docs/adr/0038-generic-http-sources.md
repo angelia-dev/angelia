@@ -1,6 +1,6 @@
 # ADR 0038: Generic HTTP sources take their URL from the watch, behind netguard and the admin scope
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-25
 - **Story:** angelia-dev/angelia#97
 - **Answers:** the open question of [ADR 0006](0006-source-target-and-fetchstate.md) ("whether `http-json` and `oci` need typed coordinates") for `http-json`: no, flat strings suffice.

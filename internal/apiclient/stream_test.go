@@ -49,6 +49,34 @@ func TestStreamRetriesServerErrors(t *testing.T) {
 	}
 }
 
+// A refused token is final, also when the server throttles the refusal: 429
+// too-many-failed-auth stands for a 401. Other 429 answers are retried
+// (TestStreamRetriesServerErrors).
+func TestStreamRefusedTokenIsFinal(t *testing.T) {
+	for status, slug := range map[int]string{http.StatusUnauthorized: "unauthorized", http.StatusTooManyRequests: "too-many-failed-auth"} {
+		t.Run(slug, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(status)
+				_, _ = fmt.Fprintf(w, `{"type":"https://github.com/angelia-dev/spec/blob/main/docs/api.md#problem-%s","title":"Refused","status":%d}`, slug, status)
+			}))
+			defer srv.Close()
+			a, _ := New(Options{Server: srv.URL})
+			err := a.Stream(t.Context(), StreamEventsParams{}, StreamOptions{
+				Reconnect: true, RetryDelay: time.Millisecond,
+				OnReconnect: func(err error, _ time.Duration) { t.Errorf("reconnects after %v", err) },
+			}, func(EventRecord) error { return nil })
+			var ae *Error
+			if !errors.As(err, &ae) || ae.Status != status || ae.Type() != slug || calls.Load() != 1 {
+				t.Fatalf("err = %v after %d calls", err, calls.Load())
+			}
+		})
+	}
+}
+
 func TestStreamServerErrorWithoutReconnectReturns(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
 	defer srv.Close()

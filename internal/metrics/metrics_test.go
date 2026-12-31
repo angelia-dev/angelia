@@ -19,6 +19,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/angelia-dev/angelia/internal/api"
+	"github.com/angelia-dev/angelia/internal/authlimit"
 	"github.com/angelia-dev/angelia/internal/dispatch"
 	"github.com/angelia-dev/angelia/internal/netguard"
 	"github.com/angelia-dev/angelia/internal/scheduler"
@@ -120,7 +121,7 @@ func TestCardinalityBounded(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"source": true, "result": true, "host": true, "outcome": true, "status": true, "version": true, "le": true,
-		"bucket": true, "origin": true, "reason": true, "class": true, "provider": true, "kind": true,
+		"bucket": true, "origin": true, "reason": true, "class": true, "provider": true, "kind": true, "surface": true,
 	}
 	series := 0
 	for _, f := range gather(t, m) {
@@ -633,5 +634,26 @@ func TestNotesEnrichments(t *testing.T) {
 	)
 	if strings.Contains(body, `source="crates"`) || strings.Contains(body, "who-knows") {
 		t.Errorf("an unbounded label value leaked:\n%s", body)
+	}
+}
+
+// The throttle counter has the closed label set of ADR 0047, every surface
+// from 0, and no client address.
+func TestAuthThrottled(t *testing.T) {
+	m := New(nil)
+	var _ authlimit.Metrics = m
+	m.AuthThrottled(authlimit.SurfaceMCP)
+	m.AuthThrottled("203.0.113.5")
+	want := map[string]float64{"api": 0, "mcp": 1, "ui_sign_in": 0, "other": 1}
+	got := map[string]float64{}
+	for _, f := range gather(t, m) {
+		if f.GetName() == "angelia_auth_throttled_total" {
+			for _, s := range f.GetMetric() {
+				got[s.GetLabel()[0].GetValue()] = s.GetCounter().GetValue()
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("counter = %v, want %v", got, want)
 	}
 }

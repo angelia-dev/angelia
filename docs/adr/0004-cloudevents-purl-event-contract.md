@@ -1,6 +1,6 @@
 # ADR 0004: CloudEvents 1.0 and purl are the event contract; event is not delivery; transactional outbox
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#43
 

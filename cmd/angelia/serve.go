@@ -30,7 +30,7 @@ func newServeCmd() *cobra.Command {
 	}
 	cmd.Flags().String("roles", "", "comma-separated roles: api,scheduler,worker,dispatcher or all (default from config, else all)")
 	cmd.Flags().String("watches", "", watchesFlagHelp)
-	cmd.Flags().Bool("metrics", true, "serve Prometheus metrics on /metrics of the listen address")
+	cmd.Flags().Bool("metrics", true, "serve Prometheus metrics on /metrics (of metrics.listen when set, else of the listen address)")
 	cmd.Flags().Duration("drain-timeout", supervisor.DefaultDrainTimeout, "how long to wait for in-flight work on shutdown")
 	return cmd
 }
@@ -82,6 +82,8 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	for _, w := range serveHostLimitWarnings(cmd.Context(), cfg, os.Environ()) {
 		log.Warn(w)
 	}
+	// Before anything opens the database.
+	warnDatabaseMode(cmd.Context(), cfg, log)
 	keys, err := loadKeys(cfg, log)
 	if err != nil {
 		return err
@@ -182,9 +184,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("--roles: %w", err)
 	}
 	roles = append(roles, extra...)
-	if m != nil {
-		roles = append(roles, m.Role())
-	}
 	s := &supervisor.Supervisor{
 		Roles:        roles,
 		Listen:       cfg.Listen,
@@ -192,6 +191,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		Logger:       log,
 		// TODO(#46): replace with the store's "migrations applied" check.
 		Ready: supervisor.ReadyFunc(func(context.Context) error { return nil }),
+	}
+	switch {
+	case m == nil:
+	case cfg.Metrics.Listen != "":
+		s.MetricsListen, s.MetricsHandler = cfg.Metrics.Listen, m.Handler()
+	default:
+		s.Roles = append(s.Roles, m.Role())
 	}
 	return s.Run(cmd.Context())
 }

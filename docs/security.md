@@ -38,7 +38,8 @@ and [ADR 0042](adr/0042-exec-sink.md#threat-cases), which this document does not
   Angelia and them, sink receivers, API and browser clients without a valid credential, and identity
   providers' answers until verified.
 - **Deployment.** Angelia serves plain HTTP; TLS is terminated by a reverse proxy in front of the `api` role
-  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). Angelia reads no forwarded header. The official
+  ([admin-ui.md, Deploy notes](admin-ui.md#deploy-notes)). The only forwarded header Angelia reads
+  is `X-Forwarded-For`, and only from `http.trusted_proxies` ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)). The official
   image is distroless and runs as uid 65532 ([Dockerfile](../Dockerfile)); the documented systemd unit is
   sandboxed ([install.md](install.md#as-a-systemd-service)).
 - **Not yet in the binary.** Third-party plugins: `internal/plugin/wasm` is the Phase 0 prototype and is not
@@ -119,7 +120,7 @@ flowchart LR
     MCP["/mcp"]
     UI["/ui (embedded SPA)"]
     WA["/ui/auth (sign-in)"]
-    MET["/metrics /healthz /readyz<br/>(no auth)"]
+    MET["/metrics /healthz /readyz<br/>(no auth; /metrics on metrics.listen when set)"]
   end
   IDP["GitHub OAuth / OIDC providers"]
   DB[("store")]
@@ -159,18 +160,18 @@ Repudiation, Information disclosure, Denial of service and Elevation of privileg
 | I | A watch or a generic HTTP source reads an internal URL (SSRF) | default-deny of loopback, private, link-local, CGNAT and special ranges on every resolved address, at the URL check and at dial time; redirects re-checked per hop, at most 5 ([ADR 0040](adr/0040-ssrf-guard-hostname-allowlist-and-redirects.md), `internal/netguard/guard.go`, `dial.go`); base URLs of built-in kinds come from the instance config only ([private-registries.md](private-registries.md)); `http-json`/`http-regex` watches need `admin` ([generic-sources.md](generic-sources.md#who-can-create-these-watches)) | `http.allow_networks` opens a whole prefix to every source and sink, including generic watches of an admin; a name in `allow_private_hosts` whose DNS an attacker controls can point at another internal host (not metadata) | mitigated |
 | I | A registry credential is sent to another host (redirect, OCI token realm, `Link` header) | host-bound secrets re-checked on every hop ([ADR 0024 §2](adr/0024-secrets-encrypted-at-rest.md#2-who-may-reference-a-secret)); credentialed chains refuse downgrade (`apiclient.GuardRedirects`); OCI tokens go only to the registry endpoint, `Link` must keep its origin ([ADR 0037 D43](adr/0037-oci-source-registry-selection-and-token-auth.md)) | env-based instance tokens (`sources.<kind>.token_env`) are not host-bound in the store sense; they are scoped by the source's `base_url` | mitigated |
 | D | A hostile registry returns huge or endless responses | response bodies capped (10 MiB default, 64 MiB for `registry.npmjs.org`, `pypi.org` and `index.crates.io`, 2 MiB for generic sources), client timeouts, at most 1,000 versions per generic fetch (`internal/netguard/client.go`, `limiter.go`, [generic-sources.md](generic-sources.md#limits)) | — | mitigated |
-| D | Angelia is used to flood a registry | per-host limiter with configurable budgets ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md)); backoff on errors ([ADR 0009](adr/0009-scheduler-target-leases-and-backoff.md)); a watch interval is at least 5 minutes, in the watch file and through the API ([watch-file.md](watch-file.md)) | no limit was found on the number of watches a `write` token can create | follow-up 6 |
+| D | Angelia is used to flood a registry | per-host limiter with configurable budgets ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md)); backoff on errors ([ADR 0009](adr/0009-scheduler-target-leases-and-backoff.md)); a watch interval is at least 5 minutes, in the watch file and through the API ([watch-file.md](watch-file.md)); a cap on the number of watches (`internal/api/watches.go`) | the API creates no watch beyond `api.max_watches` (default 1000, [configuration.md](configuration.md#watch-limit)); the cap is per instance, so one `write` token can use all of it, and it does not limit the watch file | mitigated |
 
 ### 4.2 Store (SQLite or Postgres, TB4)
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
 | I | A copy of the database (backup, replica, stolen file) leaks credentials | secrets sealed with AES-256-GCM under a key kept outside the database; API tokens and session cookies stored as SHA-256 of 256-bit values ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto), [ADR 0030 T2](adr/0030-api-tokens.md), [ADR 0033 §5](adr/0033-admin-web-ui.md)); `angelia backup` writes a `0600` snapshot without the key, and the backup docs say to keep them apart ([operations/backup.md](operations/backup.md)) | sink configs (URLs, `*_env` names), events, identities in `ui_session` and `ui_identity_pin` are plaintext | mitigated |
-| I | Other local users read the SQLite file | none in Angelia: no code was found that sets or checks the mode of the database file; it depends on the umask and the state directory (systemd `StateDirectory`, the image's volume) | readable by other users on a shared host if the umask allows; backup snapshots are `0600`, and `angelia restore` keeps the old file's mode (`0600` when there is none) ([operations/backup.md](operations/backup.md)) | follow-up 4 |
+| I | Other local users read the SQLite file | a new database and its `-wal`/`-shm` are created `0600` whatever the umask; `serve` warns at start when one is readable by group or others ([configuration.md](configuration.md#file-permissions)); backup snapshots are `0600`, and `angelia restore` keeps the old file's mode (`0600` when there is none) ([operations/backup.md](operations/backup.md)) | an existing file keeps its mode until the operator changes it | mitigated |
 | T | Someone with database write access edits rows | AAD binds each ciphertext to its row id and name, so swapping or renaming fails ([ADR 0024 §3](adr/0024-secrets-encrypted-at-rest.md#3-crypto)) | they can roll a secret back, delete rows, point an **unbound** sink secret at their host, insert a token hash, or forge events and deliveries ([ADR 0024 §8](adr/0024-secrets-encrypted-at-rest.md#8-threat-model)) | accepted (database write = operator) |
 | T | A wiped or restored-empty database re-arms an old bootstrap token file | documented: revoke `bootstrap` or unmount the file ([ADR 0030 T4](adr/0030-api-tokens.md)) | an operator who forgets has a live admin credential on disk | mitigated (documented) |
 | I | A snapshot made by `angelia backup` is read by others | created with mode `0600` and never over an existing file; stored secrets stay sealed and the key is not in it ([operations/backup.md](operations/backup.md)) | copies made off the host are the operator's to protect; a snapshot kept beside the key file exposes both | mitigated (documented) |
-| E | Restoring an older snapshot brings back API tokens and UI sessions revoked since, and rolls deliveries back | `angelia restore` is offline: it needs access to the host, `serve` stopped and `--force` ([operations/backup.md](operations/backup.md)); API tokens can be listed and revoked again after it ([ADR 0030 T6](adr/0030-api-tokens.md)) | revoked credentials become valid again until they are revoked a second time, and [operations/backup.md](operations/backup.md) does not say so; pending deliveries are re-sent (receivers dedupe on `webhook-id`, [webhooks.md](webhooks.md#replay-and-deduplication)) | follow-up 9 |
+| E | Restoring an older snapshot brings back API tokens and UI sessions revoked since, and rolls deliveries back | `angelia restore` is offline: it needs access to the host, `serve` stopped and `--force` ([operations/backup.md](operations/backup.md)); API tokens can be listed and revoked again after it ([ADR 0030 T6](adr/0030-api-tokens.md)); `restore` warns and counts the active tokens and sessions, `--revoke-sessions` ends every UI session, and the steps are documented ([operations/backup.md](operations/backup.md#revoked-tokens-and-sessions-come-back)) | revoked tokens (and sessions, without `--revoke-sessions`) become valid again until they are revoked a second time; pending deliveries are re-sent (receivers dedupe on `webhook-id`, [webhooks.md](webhooks.md#replay-and-deduplication)) | mitigated (documented) |
 | R | History is gone when someone investigates | events, with their delivered and dead deliveries, are deleted after `history.retention` (90 days by default, `off` keeps them; [configuration.md, Retention](configuration.md#retention)) | by design: export or raise the retention if you need a longer record | accepted (documented) |
 | D | Loss of the secrets key | `serve` refuses to start with stored secrets and no key, never falls back to plaintext ([ADR 0024 §4](adr/0024-secrets-encrypted-at-rest.md#4-key-source)) | stored secrets are unrecoverable; the docs say to back up the key separately | accepted |
 
@@ -206,21 +207,22 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | T | Release data injects into the command | event data only on stdin, never in `argv` or env ([D102](adr/0042-exec-sink.md)); docs tell hook authors stdin is untrusted ([exec.md](exec.md#security-model)) | a hook that passes stdin fields to a shell is the hook author's bug | mitigated (documented) |
 | I | The command reads Angelia's secrets | clean environment, never `ANGELIA_*`; non-dumpable process on Linux | the command runs as the Angelia user and can read the database and key file; nothing on macOS | accepted (documented) |
 | D | Runaway or forking command | timeout ≤ 12 s, process-group `SIGTERM`/`SIGKILL`, output capped at 64 KiB, `max_concurrent` ([D103](adr/0042-exec-sink.md)) | a child that calls `setsid` escapes | accepted |
-| — | Reviews of changes to the exec sink are not routed to the maintainer | — | `internal/sink/exec/**` is not in `graft.yaml`'s sensitive paths ([ADR 0042, Open questions](adr/0042-exec-sink.md)) | follow-up 3 |
+| — | Reviews of changes to the exec sink are not routed to the maintainer | `/internal/sink/exec/` is listed in [CODEOWNERS](../.github/CODEOWNERS) | review is requested, not enforced (see §4.10) | mitigated |
 
 ### 4.6 REST API, SSE and MCP (TB5)
 
 | | Threat | Mitigation | Residual risk | Status |
 |---|---|---|---|---|
-| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md)) | — | mitigated |
+| S | Token guessing or forgery | 256-bit random secret, SHA-256 at rest, constant-time compare with a dummy hash on unknown ids; one `401` for every failure, or one `429` once the client is throttled (`internal/apitoken/auth.go`, [ADR 0030 T10](adr/0030-api-tokens.md), [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | — | mitigated |
 | S | Token leaked in logs, process lists or CI artefacts | the access log never logs headers, query strings or bodies, and redacts credential-like path segments ([configuration.md, REST API](configuration.md#rest-api)); recognisable `ang_` format and regex for scanners; revocable by id ([ADR 0030 T1](adr/0030-api-tokens.md)) | `--token` on a command line is visible in `ps` (documented); `ang_` is not yet registered with GitHub secret scanning ([ADR 0030](adr/0030-api-tokens.md)) | mitigated |
 | S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear. Angelia sends no `Strict-Transport-Security` header; the reverse proxy or CDN must add it, or a first plain-http visit can be downgraded | accepted (documented) |
 | T | Lost update when two clients edit one object | conditional writes with `ETag`/`If-Match` ([admin-ui.md](admin-ui.md)) | — | mitigated |
 | R | A principal denies having changed something | `api audit` records with actor id and name for replays, secret writes, token creates and revokes, UI session revokes, adoptions, consumer changes; one access-log record per request ([configuration.md, REST API](configuration.md#rest-api), [ADR 0030 T12](adr/0030-api-tokens.md)) | audit records live only in the process log: not stored, not tamper-evident, and not written for every watch, sink or subscription change; `history.retention` (90 days by default) deletes events and finished deliveries hourly, and ended UI sessions after 7 days, so delivery history is not a long-term record ([configuration.md, Retention](configuration.md#retention)) | follow-up 5 |
-| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; [operations/metrics.md](operations/metrics.md) says not to publish it and to restrict it at the proxy | `/metrics` on the public listen address reveals counts, source kinds and limiter host entries to anyone; `angelia_build_info{version}` and the Go collector's `go_info` (Go version) let anyone fingerprint the build | follow-up 1 |
+| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; `metrics.listen` moves `/metrics` to a separate address ([operations/metrics.md](operations/metrics.md#separate-listen-address)) | without `metrics.listen` (the default), `/metrics` is on the listen address: if that is public, anyone reads counts, source kinds, limiter host entries and, from `angelia_build_info{version}` and `go_info`, the build | mitigated (opt-in) |
 | I | Build fingerprinting by a `read` principal | `GET /v1/version` needs `read` and returns version, commit, build time and Go version, nothing about config or host (`internal/api/version.go`) | lets a read token match the instance to known CVEs | accepted |
 | I | Watch names, coordinates and labels exposed to a `read` principal | by design: `read` sees the configuration except secret values; sinks mask `x-angelia-secret` values ([ADR 0024 §7](adr/0024-secrets-encrypted-at-rest.md#7-write-only-everywhere)) | — | mitigated |
-| D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read | no per-client throttling and no cap on concurrent token lookups: each well-formed guess costs one store read (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)); needs a trusted-proxy setting first | follow-up 2 |
+| D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read; after 20 failed authentications of a client in a minute the next failures get `429`, with a metric and an audit record (`internal/authlimit`, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | the throttle never refuses valid credentials, so it runs after the check: each well-formed guess still costs one store read, and there is no cap on concurrent token lookups (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)). Counts are per process | accepted |
+| S | A client forges `X-Forwarded-For` to escape its count or to spend another client's | the header is read only from `http.trusted_proxies` (default: none), from the right, up to the first untrusted address ([ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)); a spent count never refuses valid credentials | too wide a prefix lets clients choose their address (`config check` warns on `/0`) | mitigated |
 | E | A token used beyond its scope | per-operation scope from the embedded OpenAPI document, tested over every route (`TestScopesFromSpec`, `TestAuthEveryRoute`, [ADR 0030 T5](adr/0030-api-tokens.md)); `admin` gates for sinks, `*_ref`, generic watches and tokens | Owner labels on sinks and subscriptions are a convention for `apply --prune`, not access control. A `write` principal can relabel a subscription into or out of a prune scope; prune refuses an empty scope per kind without `--prune-allow-empty` ([cli.md](cli.md)) | mitigated |
 | E | Revoked token keeps working | no cache: the next request fails; an open SSE stream re-checks within 60 s ([ADR 0030 T6](adr/0030-api-tokens.md), `internal/api/stream.go`) | up to 60 s on an open stream | mitigated |
 | E | An agent with a token mints more tokens or is steered by injected text | no MCP tool manages tokens ([ADR 0030 T5](adr/0030-api-tokens.md)); MCP calls go through the same REST scope checks; docs advise a `read` token ([mcp.md](mcp.md#untrusted-data)) | prompt injection from release data is the agent host's problem | mitigated (documented) |
@@ -260,7 +262,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 |---|---|---|---|---|
 | T | Tampered binaries or image | keyless cosign signatures, SBOMs, SLSA provenance; tags protected; drafts published by hand ([operations/release.md](operations/release.md)) | users must verify; the docs give the commands | mitigated |
 | T | Compromised dependency or action | actions pinned by SHA, Renovate with a 14-day minimum release age, `govulncheck` and CodeQL in CI, read-only default workflow permissions (`.github/workflows/ci.yml`, `renovate.json`) | a malicious release older than 14 days | mitigated |
-| E | A sensitive change merges without the maintainer | Graft routes `sensitive_paths` to a human ([graft.yaml](../graft.yaml)) | `internal/api/auth/**` matches nothing (auth is `internal/api/auth.go` and `internal/apitoken/`); `internal/webauth/**` and `internal/sink/exec/**` are not listed | follow-up 3 |
+| E | A sensitive change merges without the maintainer | [CODEOWNERS](../.github/CODEOWNERS) lists the sensitive paths (secrets, netguard, plugin host, auth, webauth, web UI, webhook and exec sinks, migrations, `api/`, CI, release and deploy files); AGENTS.md requires the maintainer for them; `main` takes changes only through pull requests with **CI OK** green (ruleset `protect-main`) | code-owner review is not enforced: agent PRs are opened with the maintainer's account, and GitHub does not let an author approve their own PR; merges rely on the maintainer's go-ahead | accepted |
 | S | A test identity provider is used in production | `internal/e2e/fakeidp` is a test-only OIDC provider that approves anyone; `./cmd/angelia` does not import it | never point a real instance at it | accepted |
 | — | OpenSSF practices | Scorecard workflow ([operations/release.md](operations/release.md#openssf-scorecard)) | Best Practices badge not done | [#231](https://github.com/angelia-dev/angelia/issues/231) |
 
@@ -283,27 +285,29 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 
 Gaps found while writing this model, for the maintainer to turn into issues (or to accept as risks):
 
-1. **Protect `/metrics`.** Offer a separate metrics listen address, or an optional bearer token, so the
-   public port does not expose metrics ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)
-   §4 anticipated "a later story"). Until then, refuse `/metrics` at the reverse proxy.
-2. **Trusted-proxy setting, then failed-auth throttling.** Add a setting for which proxies' `X-Forwarded-For`
-   to trust; then a per-client limit on `401`s and, optionally, the global cap on concurrent token lookups
-   left open in [ADR 0030 T11](adr/0030-api-tokens.md) (question 7).
-3. **Fix `graft.yaml` sensitive paths.** Replace `internal/api/auth/**` (matches nothing) with
-   `internal/api/auth.go` and `internal/apitoken/**`, and add `internal/webauth/**` and
-   `internal/sink/exec/**` (ADR 0042 open question) and `internal/webui/**`. Needs the maintainer: AGENTS.md forbids agents to edit
-   `graft.yaml` unless an issue asks.
-4. **Database file mode.** Create the SQLite file `0600` (and its `-wal`/`-shm`), or warn at start when it is
-   readable by others, and document the expected mode beside the key-file rules.
+1. **Protect `/metrics`.** Done: `metrics.listen` serves `/metrics` on a separate address, so the public
+   port does not expose it ([ADR 0019 amendment](adr/0019-prometheus-metrics-on-the-listen-address.md),
+   #325). It is opt-in: without it, refuse `/metrics` at the reverse proxy.
+2. **Trusted-proxy setting, then failed-auth throttling.** Done (#326, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)):
+   `http.trusted_proxies`, and `429` for a client's further failed authentications. The global cap on
+   concurrent token lookups of [ADR 0030 T11](adr/0030-api-tokens.md) (question 7) stays an accepted risk.
+3. **Sensitive-path review.** Done: [CODEOWNERS](../.github/CODEOWNERS) replaces the former `graft.yaml`
+   list (removed in #320) and fixes its gaps (`internal/api/auth.go`, `internal/apitoken/`, `internal/webauth/`,
+   `internal/webui/`, `internal/sink/exec/`). Enforcing code-owner review needs a second reviewer account.
+4. **Database file mode.** ✅ Done ([#323](https://github.com/angelia-dev/angelia/issues/323)): the SQLite file
+   (and its `-wal`/`-shm`) is created `0600`, `serve` warns at start when it is readable by group or others,
+   and the expected mode is documented beside the key-file rules.
 5. **Durable audit trail.** Decide whether audit records stay log-only (document shipping logs off the host)
    or go to a store table; and extend them to watch, sink and subscription writes.
-6. **Limit watch creation.** A per-instance (or per-token) cap on watches, so a `write` token cannot
-   multiply outgoing fetches.
+6. **Limit watch creation.** Done: `api.max_watches` caps the watches of an instance (default 1000, `0` = no
+   cap; [configuration.md](configuration.md#watch-limit)). A per-token cap was not taken: it needs a column on
+   watches, and a token's watches outlive it.
 7. **Accept the Proposed ADRs this model relies on**: 0009, 0011, 0012, 0016, 0019, 0036, 0037 and 0039
    (cited here), and 0005, 0038 and 0041 are still *Proposed*.
 8. **Bind API-referenced env tokens to hosts.** Give each `api.allowed_env` entry a host list (or refuse
    `token_env` through the API when the sink's base URL is not the default), so an env token gets the same
    host binding as `token_ref`. This changes the config format, so it needs the maintainer.
-9. **Revoked credentials after a restore.** After `angelia restore`, warn about (or re-revoke) tokens and
-   sessions, and document in [operations/backup.md](operations/backup.md) that a restore brings back tokens
-   and sessions revoked since the snapshot, and how to revoke all tokens and sessions after it.
+9. ~~**Revoked credentials after a restore.**~~ **Done** ([#324](https://github.com/angelia-dev/angelia/issues/324)):
+   `angelia restore` counts the active tokens and sessions and warns, `--revoke-sessions` ends every UI
+   session, and [operations/backup.md](operations/backup.md#revoked-tokens-and-sessions-come-back) says how
+   to revoke tokens after a restore.

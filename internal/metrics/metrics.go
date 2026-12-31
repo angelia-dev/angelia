@@ -9,7 +9,8 @@
 //
 // Cardinality is bounded by design. The only labels are source kind, fetch
 // result, delivery outcome and status, fixed lists (bucket, origin, reason,
-// class, the API's authentication failure reason, the UI sign-in's provider
+// class, the API's authentication failure reason, the surface of a throttled
+// authentication, the UI sign-in's provider
 // and result, the kind of pruned row), and the host of the
 // netguard limits table: the built-in hosts plus those of
 // http.host_limits.hosts (any other host is "other", because sinks share the
@@ -34,6 +35,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/angelia-dev/angelia/internal/api"
+	"github.com/angelia-dev/angelia/internal/authlimit"
 	"github.com/angelia-dev/angelia/internal/buildinfo"
 	"github.com/angelia-dev/angelia/internal/dispatch"
 	"github.com/angelia-dev/angelia/internal/netguard"
@@ -60,6 +62,7 @@ type Metrics struct {
 	dueTargets prometheus.Gauge
 	streams    prometheus.Gauge
 	authFails  *prometheus.CounterVec
+	throttled  *prometheus.CounterVec
 	uiLogins   *prometheus.CounterVec
 	checkLag   prometheus.Histogram
 	fetches    *prometheus.CounterVec
@@ -110,10 +113,17 @@ func New(log *slog.Logger) *Metrics {
 	})
 	m.authFails = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "angelia_api_auth_failures_total",
-		Help: "API requests refused with 401 by this process, by reason: missing, malformed, unknown, revoked or expired.",
+		Help: "API requests whose authentication this process refused (401, or 429 once throttled), by reason: missing, malformed, unknown, revoked or expired.",
 	}, []string{"reason"})
 	for _, r := range api.AuthReasons() {
 		m.authFails.WithLabelValues(r) // every reason starts at 0
+	}
+	m.throttled = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "angelia_auth_throttled_total",
+		Help: "Failed authentications answered with 429 by this process because their client failed too often, by surface: api, mcp or ui_sign_in.",
+	}, []string{"surface"})
+	for _, s := range authlimit.Surfaces() {
+		m.throttled.WithLabelValues(s) // every surface starts at 0
 	}
 	m.uiLogins = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "angelia_ui_logins_total",
@@ -191,7 +201,7 @@ func New(log *slog.Logger) *Metrics {
 	m.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		info, m.dueTargets, m.streams, m.authFails, m.uiLogins, m.checkLag, m.fetches, m.notes, m.rateWait, m.attempts, m.pruned,
+		info, m.dueTargets, m.streams, m.authFails, m.throttled, m.uiLogins, m.checkLag, m.fetches, m.notes, m.rateWait, m.attempts, m.pruned,
 		m.hostLimitRate, m.hostLimitBurst, m.hostDemand, m.serverPauses, m.responses, m.deadlineRefusals,
 	)
 	return m
@@ -228,6 +238,15 @@ func (m *Metrics) AuthFailed(reason string) {
 		reason = api.AuthReasonUnknown
 	}
 	m.authFails.WithLabelValues(reason).Inc()
+}
+
+// AuthThrottled implements authlimit.Metrics. A surface outside
+// authlimit.Surfaces is counted as other, so that the label set stays closed.
+func (m *Metrics) AuthThrottled(surface string) {
+	if !slices.Contains(authlimit.Surfaces(), surface) {
+		surface = "other"
+	}
+	m.throttled.WithLabelValues(surface).Inc()
 }
 
 // UIProviders adds identity provider names to the closed set of the

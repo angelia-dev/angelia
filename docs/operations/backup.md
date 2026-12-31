@@ -14,7 +14,7 @@ What to back up:
 
 ```
 angelia backup  --out FILE                [--config FILE]
-angelia restore --from FILE [--force]     [--config FILE]
+angelia restore --from FILE [--force] [--revoke-sessions] [--config FILE]
 ```
 
 Both commands read `database.dsn` from the instance configuration (`--config` or `ANGELIA_CONFIG`).
@@ -47,6 +47,26 @@ Restore the secrets key that was in use when the snapshot was taken. If the key 
 keep the old key in `secrets.previous_key_files` until `angelia secrets rotate` has re-encrypted the
 restored rows ([Rotating the key](../configuration.md#rotating-the-key)).
 
+### Revoked tokens and sessions come back
+
+A restore brings the database back as it was when the snapshot was taken. **API tokens and Admin UI
+sessions revoked since then are active again**, including one you revoked because it leaked. After a
+successful restore, `angelia restore` prints how many active API tokens and UI sessions the restored
+database holds, with this warning. Expired sessions and sessions past `ui.session.idle_timeout` or
+`ui.session.max_lifetime` are not counted.
+
+1. Keep `angelia serve` stopped and restore with `--revoke-sessions`, which ends every UI session in the
+   restored database. Users sign in again. If you already restored without it, run the same command again
+   with `--force --revoke-sessions` before you start `serve`.
+2. Start `angelia serve` where others can't reach it yet (for example bound to localhost) until you have
+   revoked the tokens: restored tokens work as soon as it runs.
+3. List the tokens with `angelia token list` (with an `admin` token) and revoke those you had revoked, or
+   no longer trust, with `angelia token revoke ID|NAME`. Tokens created after the snapshot are gone:
+   create them again.
+
+`--revoke-sessions` never touches tokens: revoking them all could lock you out of the API. If no admin
+token works, `angelia token create --local --scope admin --name NAME` creates one on the host.
+
 ### Systemd host, with cron
 
 ```
@@ -62,7 +82,7 @@ To restore:
 
 ```
 sudo systemctl stop angelia
-sudo -u angelia angelia restore --config /etc/angelia/angelia.yaml --from /var/backups/angelia/angelia-2026-12-19.db --force
+sudo -u angelia angelia restore --config /etc/angelia/angelia.yaml --from /var/backups/angelia/angelia-2026-12-19.db --force --revoke-sessions
 sudo systemctl start angelia
 ```
 
@@ -90,7 +110,7 @@ then stop the server and run the command in a one-off container on the same volu
 docker compose cp ./angelia-2026-12-19.db angelia:/var/lib/angelia/restore.db
 docker compose run --rm --no-deps volume-init
 docker compose stop angelia
-docker compose run --rm --no-deps angelia restore --config /etc/angelia/angelia.yaml --from /var/lib/angelia/restore.db --force
+docker compose run --rm --no-deps angelia restore --config /etc/angelia/angelia.yaml --from /var/lib/angelia/restore.db --force --revoke-sessions
 docker compose start angelia
 ```
 

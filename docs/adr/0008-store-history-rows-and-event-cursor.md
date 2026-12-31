@@ -1,6 +1,6 @@
 # ADR 0008: Store history rows have no foreign key to config; the event cursor is a commit-order sequence
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-31, ADR sweep before 1.0: the decision is implemented and shipped in v0.3.0 or earlier)
 - **Date:** 2026-11-01
 - **Story:** angelia-dev/angelia#46
 

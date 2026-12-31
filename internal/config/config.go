@@ -79,6 +79,7 @@ func reveal(s secret) string { return string(s.Reveal()) }
 type Config struct {
 	Instance Instance          `yaml:"instance"`
 	Listen   string            `yaml:"listen"`
+	Metrics  Metrics           `yaml:"metrics"`
 	Roles    []string          `yaml:"roles"`
 	Database Database          `yaml:"database"`
 	Secrets  Secrets           `yaml:"secrets"`
@@ -118,6 +119,14 @@ type fileConfig struct {
 // the CloudEvents source attribute angelia://<instance>/watches/<watch_id>.
 type Instance struct {
 	Name string `yaml:"name"`
+}
+
+// Metrics configures the Prometheus endpoint (ADR 0019).
+type Metrics struct {
+	// Listen is the host:port of a separate server that serves only
+	// /metrics; the main address then answers 404 for it. Empty: /metrics
+	// is served on Listen. Env ANGELIA_METRICS_LISTEN.
+	Listen string `yaml:"listen"`
 }
 
 // Database configures the store.
@@ -172,7 +181,8 @@ type Log struct {
 	Format string `yaml:"format"`
 }
 
-// HTTP configures outgoing HTTP requests, of sources and sinks alike.
+// HTTP configures outgoing HTTP requests, of sources and sinks alike, and
+// (TrustedProxies) how incoming ones are attributed to a client.
 type HTTP struct {
 	UserAgent string `yaml:"user_agent"`
 	// AllowNetworks lists CIDR prefixes the SSRF guard accepts although
@@ -199,6 +209,11 @@ type HTTP struct {
 	// the instance configuration sets it, and there is no environment
 	// override.
 	HostLimits HostLimits `yaml:"host_limits"`
+	// TrustedProxies lists the reverse proxies in front of the listen
+	// address, as CIDR prefixes or single IP addresses: X-Forwarded-For is
+	// read only from them (ADR 0047). Empty by default: the client is the
+	// TCP peer. Env ANGELIA_HTTP_TRUSTED_PROXIES.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 // LoadCAPool returns the system roots plus the certificates of CAFile, or
@@ -239,6 +254,35 @@ func (h HTTP) AllowPrefixes() []netip.Prefix {
 	return out
 }
 
+// TrustedProxyPrefixes returns TrustedProxies parsed, a single address as a
+// prefix of its full length. Validate has checked every entry; an invalid
+// one is skipped.
+func (h HTTP) TrustedProxyPrefixes() []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(h.TrustedProxies))
+	for _, n := range h.TrustedProxies {
+		if p, err := parseTrustedProxy(n); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func parseTrustedProxy(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		a, aerr := netip.ParseAddr(s)
+		if aerr != nil || a.Zone() != "" {
+			return netip.Prefix{}, errors.New("must be a CIDR prefix such as 10.0.0.0/8 or fd00::/8, or an IP address without zone or port")
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	if p.Addr().Is4In6() {
+		// Client addresses are compared in IPv4 form (authlimit.Proxies).
+		return netip.Prefix{}, errors.New("write an IPv4-mapped address in IPv4 form, such as 10.0.0.0/8")
+	}
+	return p.Masked(), nil
+}
+
 // API configures the REST API.
 type API struct {
 	// AllowedEnv lists the environment variables a *_env key set through the
@@ -251,6 +295,29 @@ type API struct {
 	// token table has never held a row. There is no inline form: the key
 	// names a file, never the token.
 	BootstrapTokenFile string `yaml:"bootstrap_token_file"`
+	// MaxWatches caps the watches of the instance (spec docs/api.md decision
+	// 65): a PUT that would create one at or above it gets 409
+	// watch-limit-reached. Watches of the watch file count, and are never
+	// refused. 0 means no cap; the default is DefaultMaxWatches.
+	MaxWatches WatchLimit `yaml:"max_watches"`
+}
+
+// DefaultMaxWatches is api.max_watches when the file does not set it.
+const DefaultMaxWatches = 1000
+
+// WatchLimit is an integer that refuses a YAML float or string: yaml.v3
+// would truncate max_watches: 0.5 to 0, which means no cap.
+type WatchLimit int
+
+// UnmarshalYAML implements yaml.Unmarshaler. yaml.v3 does not call it for
+// null, which keeps the default.
+func (l *WatchLimit) UnmarshalYAML(n *yaml.Node) error {
+	var v int
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" || n.Decode(&v) != nil {
+		return fmt.Errorf("line %d: api.max_watches: must be an integer", n.Line)
+	}
+	*l = WatchLimit(v)
+	return nil
 }
 
 // AllowsEnv reports whether a *_env key written through the API may name the
@@ -348,6 +415,7 @@ func Default() *Config {
 		Tokens:     map[string]secret{},
 		UI:         UI{Session: UISession{IdleTimeout: DefaultUIIdleTimeout, MaxLifetime: DefaultUIMaxLifetime}},
 		History:    History{Retention: Retention{Duration: DefaultHistoryRetention}},
+		API:        API{MaxWatches: DefaultMaxWatches},
 
 		pluginsDirDefault: true,
 	}
@@ -542,6 +610,7 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	}
 	str("INSTANCE_NAME", &cfg.Instance.Name)
 	str("LISTEN", &cfg.Listen)
+	str("METRICS_LISTEN", &cfg.Metrics.Listen)
 	str("DATABASE_DSN", &cfg.Database.DSN)
 	str("SECRETS_KEY_FILE", &cfg.Secrets.KeyFile)
 	if v, ok := env[KeyEnv]; ok && v != "" {
@@ -574,6 +643,7 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	list("HTTP_ALLOW_NETWORKS", &cfg.HTTP.AllowNetworks)
 	list("HTTP_ALLOW_HTTP_HOSTS", &cfg.HTTP.AllowHTTPHosts)
 	list("HTTP_ALLOW_PRIVATE_HOSTS", &cfg.HTTP.AllowPrivateHosts)
+	list("HTTP_TRUSTED_PROXIES", &cfg.HTTP.TrustedProxies)
 	if v, ok := env[envPrefix+"HTTP_CA_FILE"]; ok {
 		cfg.HTTP.CAFile = v
 	}
@@ -623,10 +693,12 @@ func (c *Config) Validate() error {
 		bad("instance.name %q: must match ^[a-z0-9][a-z0-9.-]{0,62}$ (lower-case letters, digits, '.' and '-', 1-63 characters, starting with a letter or digit)", c.Instance.Name)
 	}
 
-	if _, port, err := net.SplitHostPort(c.Listen); err != nil {
-		bad("listen %q: must be host:port", c.Listen)
-	} else if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
-		bad("listen %q: invalid port", c.Listen)
+	listenHost, listenPort := checkListen("listen", c.Listen, bad)
+	if c.Metrics.Listen != "" {
+		host, port := checkListen("metrics.listen", c.Metrics.Listen, bad)
+		if port != 0 && port == listenPort && sameHost(host, listenHost) {
+			bad("metrics.listen %q: must differ from listen %q", c.Metrics.Listen, c.Listen)
+		}
 	}
 
 	if u, err := url.Parse(c.Database.DSN); err != nil || u.Scheme == "" {
@@ -706,6 +778,11 @@ func (c *Config) Validate() error {
 		seenPrivate[h] = true
 	}
 
+	for i, n := range c.HTTP.TrustedProxies {
+		if _, err := parseTrustedProxy(n); err != nil {
+			bad("http.trusted_proxies[%d] %q: %w", i, n, err)
+		}
+	}
 	if strings.ContainsAny(c.HTTP.CAFile, "\r\n") {
 		bad("http.ca_file: must be a single-line path")
 	}
@@ -808,9 +885,43 @@ func (c *Config) Validate() error {
 	case strings.ContainsAny(f, "\r\n"):
 		bad("api.bootstrap_token_file: must be a single-line path")
 	}
+	if c.API.MaxWatches < 0 {
+		bad("api.max_watches: must be 0 (no cap) or more")
+	}
 	c.UI.validate(bad)
 	c.History.validate(bad)
 	return errors.Join(errs...)
+}
+
+// checkListen reports a listen address that is not host:port with a port
+// from 1 to 65535. The returned port is 0 for such an address.
+func checkListen(key, addr string, bad func(string, ...any)) (string, int) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		bad("%s %q: must be host:port", key, addr)
+		return "", 0
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
+		bad("%s %q: invalid port", key, addr)
+		return "", 0
+	}
+	return host, p
+}
+
+// sameHost reports whether two listen hosts, on one port, name the same
+// address. An empty or unspecified host covers every address. Names are not
+// resolved: two spellings that only DNS joins fail when serve binds.
+func sameHost(a, b string) bool {
+	ipA, errA := netip.ParseAddr(a)
+	ipB, errB := netip.ParseAddr(b)
+	switch {
+	case a == "" || b == "" || (errA == nil && ipA.IsUnspecified()) || (errB == nil && ipB.IsUnspecified()):
+		return true
+	case errA == nil && errB == nil:
+		return ipA == ipB
+	}
+	return strings.EqualFold(a, b)
 }
 
 // validateAuth checks sources.<k>.auth. Only references are accepted, so a
@@ -926,6 +1037,11 @@ func (c *Config) resolveTokens(env map[string]string) {
 	for i, n := range c.HTTP.AllowNetworks {
 		if p, err := netip.ParsePrefix(n); err == nil && p.Bits() == 0 {
 			c.warnings = append(c.warnings, fmt.Sprintf("http.allow_networks[%d] %s allows every address: the SSRF guard is off for this address family", i, n))
+		}
+	}
+	for i, p := range c.HTTP.TrustedProxyPrefixes() {
+		if p.Bits() == 0 {
+			c.warnings = append(c.warnings, fmt.Sprintf("http.trusted_proxies[%d] %s trusts every address: any client can choose the address it is counted under", i, p))
 		}
 	}
 	kinds := make([]string, 0, len(c.Sources))

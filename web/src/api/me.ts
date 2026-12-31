@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from './client'
-import { ApiError, unwrap } from './problem'
+import { isUnauthenticated, unwrap } from './problem'
 import type { Me, UiRole } from './types'
 
 export type { Me, UiRole }
@@ -16,7 +16,7 @@ export async function fetchMe(): Promise<Me> {
   try {
     return await unwrap(api.GET('/v1/me'))
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) throw new NotSignedInError()
+    if (isUnauthenticated(err)) throw new NotSignedInError()
     throw err
   }
 }

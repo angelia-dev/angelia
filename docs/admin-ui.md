@@ -236,9 +236,11 @@ These steps describe the general flow. Coolify's labels can change between versi
    by uid `65532`. The compose files do it with a one-shot `volume-init` job (a pinned `busybox` image that
    runs `chown -R 65532:65532 /var/lib/angelia` on the volume, and that `angelia` waits for). In Coolify,
    run the same command once against the volume, for example with a one-off container that mounts it.
-6. **Forwarded headers.** At this version Angelia does not read `X-Forwarded-Proto` or any other forwarded
-   header. The `Secure` flag of the cookie comes from the scheme of `public_url`, not from the request. So the
-   scheme of `public_url` must be `https`, and the proxy's scheme does not change anything.
+6. **Forwarded headers.** Angelia does not read `X-Forwarded-Proto`. It reads `X-Forwarded-For` only from the
+   proxies in [`http.trusted_proxies`](configuration.md#failed-authentications-and-trusted-proxies), and only to
+   count failed sign-ins and tokens per client. The `Secure` flag of the cookie comes from the scheme of
+   `public_url`, not from the request. So the scheme of `public_url` must be `https`, and the proxy's scheme does
+   not change anything.
 
 ## End-to-end tests (developers)
 
