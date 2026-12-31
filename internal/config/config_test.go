@@ -412,7 +412,7 @@ func TestAPIAllowedEnv(t *testing.T) {
 
 // api.max_watches: 1000 by default, 0 = no cap, negative refused.
 func TestAPIMaxWatches(t *testing.T) {
-	for y, want := range map[string]int{
+	for y, want := range map[string]WatchLimit{
 		"":                                 1000,
 		"api: {}\n":                        1000,
 		"api:\n":                           1000,
@@ -433,10 +433,13 @@ func TestAPIMaxWatches(t *testing.T) {
 	}
 	for y, want := range map[string]string{
 		"api:\n  max_watches: -1\n":   "api.max_watches",
-		"api:\n  max_watches: many\n": "max_watches",
+		"api:\n  max_watches: many\n": "api.max_watches: must be an integer",
+		"api:\n  max_watches: -0.5\n": "api.max_watches: must be an integer",
+		"api:\n  max_watches: 0.5\n":  "api.max_watches: must be an integer",
+		"api:\n  max_watches: 1.9\n":  "api.max_watches: must be an integer",
 	} {
 		_, err := load(t, writeFile(t, y))
-		if err == nil || (want == "api.max_watches" && !strings.Contains(err.Error(), want)) {
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", y, err)
 		}
 	}

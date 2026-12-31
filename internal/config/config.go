@@ -255,11 +255,26 @@ type API struct {
 	// 65): a PUT that would create one at or above it gets 409
 	// watch-limit-reached. Watches of the watch file count, and are never
 	// refused. 0 means no cap; the default is DefaultMaxWatches.
-	MaxWatches int `yaml:"max_watches"`
+	MaxWatches WatchLimit `yaml:"max_watches"`
 }
 
 // DefaultMaxWatches is api.max_watches when the file does not set it.
 const DefaultMaxWatches = 1000
+
+// WatchLimit is an integer that refuses a YAML float or string: yaml.v3
+// would truncate max_watches: 0.5 to 0, which means no cap.
+type WatchLimit int
+
+// UnmarshalYAML implements yaml.Unmarshaler. yaml.v3 does not call it for
+// null, which keeps the default.
+func (l *WatchLimit) UnmarshalYAML(n *yaml.Node) error {
+	var v int
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" || n.Decode(&v) != nil {
+		return fmt.Errorf("line %d: api.max_watches: must be an integer", n.Line)
+	}
+	*l = WatchLimit(v)
+	return nil
+}
 
 // AllowsEnv reports whether a *_env key written through the API may name the
 // environment variable name.

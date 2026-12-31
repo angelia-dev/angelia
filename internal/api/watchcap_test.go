@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/store"
 	"github.com/angelia-dev/angelia/internal/store/pgtest"
 	"github.com/angelia-dev/angelia/internal/store/postgres"
@@ -17,7 +18,7 @@ import (
 // capEnv is an env whose instance caps its watches at n.
 func capEnv(t *testing.T, n int, mod ...func(*Options)) *env {
 	t.Helper()
-	return newEnv(t, append([]func(*Options){func(o *Options) { o.API.MaxWatches = n }}, mod...)...)
+	return newEnv(t, append([]func(*Options){func(o *Options) { o.API.MaxWatches = config.WatchLimit(n) }}, mod...)...)
 }
 
 func pypiWatch(pkg string) map[string]any {
