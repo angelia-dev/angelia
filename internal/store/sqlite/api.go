@@ -291,3 +291,12 @@ func jsonList(v []string) string {
 	b, _ := json.Marshal(v) // a []string always encodes
 	return string(b)
 }
+
+// CountWatches implements [store.APITx].
+func (o txOps) CountWatches(ctx context.Context) (int64, error) {
+	n, err := o.q.CountWatches(ctx)
+	if err != nil {
+		return 0, wrap(err, "count watches", "")
+	}
+	return n, nil
+}

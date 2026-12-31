@@ -32,6 +32,9 @@ UPDATE watch SET target_id = ?, policy_json = ?, labels_json = ?, interval_ms = 
 -- name: ResetWatchBaseline :execrows
 UPDATE watch SET baseline_done = 0 WHERE id = ?;
 
+-- name: CountWatches :one
+SELECT count(*) FROM watch;
+
 -- name: ListWatchesManagedBy :many
 SELECT * FROM watch WHERE managed_by = ? ORDER BY name;
 

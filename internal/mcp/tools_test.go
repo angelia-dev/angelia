@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/angelia-dev/angelia/internal/api"
 	"github.com/angelia-dev/angelia/internal/apiclient"
+	"github.com/angelia-dev/angelia/internal/config"
 	"github.com/angelia-dev/angelia/internal/store"
 	"github.com/angelia-dev/angelia/internal/store/sqlite"
 )
@@ -288,6 +290,22 @@ func TestAddWatch(t *testing.T) {
 	}
 	if p := failure(t, callTool(t, r, "latest_version", map[string]any{"watch": "flask"})); p["status"] != 404.0 {
 		t.Errorf("flask was created: %v", p)
+	}
+}
+
+// At the instance's watch cap, add_watch passes the REST problem through; an
+// identical existing watch is still unchanged.
+func TestAddWatchAtTheCap(t *testing.T) {
+	srv, _ := realAPI(t, config.API{MaxWatches: 1})
+	w := connect(t, srv.URL, tokWrite)
+	args := map[string]any{"name": "requests", "source": "pypi", "coordinates": map[string]string{"name": "requests"}}
+	success(t, "add_watch", callTool(t, w, "add_watch", args))
+	if got := success(t, "add_watch", callTool(t, w, "add_watch", args)); got["change"] != "unchanged" {
+		t.Errorf("again: %v", got)
+	}
+	p := failure(t, callTool(t, w, "add_watch", map[string]any{"name": "flask", "source": "pypi", "coordinates": map[string]string{"name": "flask"}}))
+	if p["type"] != api.ProblemTypeBase+"watch-limit-reached" || p["status"] != 409.0 || !strings.Contains(p["detail"].(string), "api.max_watches") {
+		t.Errorf("at the cap: %v", p)
 	}
 }
 

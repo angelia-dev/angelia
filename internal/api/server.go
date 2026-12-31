@@ -69,7 +69,8 @@ type Options struct {
 	// Plugins is the catalogue of GET /v1/plugins: every usable source and
 	// sink kind, built-in or installed.
 	Plugins []PluginInfo
-	// API is the instance configuration's api section (api.allowed_env).
+	// API is the instance configuration's api section (api.allowed_env,
+	// api.max_watches; the zero value caps nothing).
 	API config.API
 	// Secrets seals the values of /v1/secrets; nil means no key is
 	// configured, and a write gets 422 secrets-key-missing.

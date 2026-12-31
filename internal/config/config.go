@@ -251,6 +251,29 @@ type API struct {
 	// token table has never held a row. There is no inline form: the key
 	// names a file, never the token.
 	BootstrapTokenFile string `yaml:"bootstrap_token_file"`
+	// MaxWatches caps the watches of the instance (spec docs/api.md decision
+	// 65): a PUT that would create one at or above it gets 409
+	// watch-limit-reached. Watches of the watch file count, and are never
+	// refused. 0 means no cap; the default is DefaultMaxWatches.
+	MaxWatches WatchLimit `yaml:"max_watches"`
+}
+
+// DefaultMaxWatches is api.max_watches when the file does not set it.
+const DefaultMaxWatches = 1000
+
+// WatchLimit is an integer that refuses a YAML float or string: yaml.v3
+// would truncate max_watches: 0.5 to 0, which means no cap.
+type WatchLimit int
+
+// UnmarshalYAML implements yaml.Unmarshaler. yaml.v3 does not call it for
+// null, which keeps the default.
+func (l *WatchLimit) UnmarshalYAML(n *yaml.Node) error {
+	var v int
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" || n.Decode(&v) != nil {
+		return fmt.Errorf("line %d: api.max_watches: must be an integer", n.Line)
+	}
+	*l = WatchLimit(v)
+	return nil
 }
 
 // AllowsEnv reports whether a *_env key written through the API may name the
@@ -348,6 +371,7 @@ func Default() *Config {
 		Tokens:     map[string]secret{},
 		UI:         UI{Session: UISession{IdleTimeout: DefaultUIIdleTimeout, MaxLifetime: DefaultUIMaxLifetime}},
 		History:    History{Retention: Retention{Duration: DefaultHistoryRetention}},
+		API:        API{MaxWatches: DefaultMaxWatches},
 
 		pluginsDirDefault: true,
 	}
@@ -807,6 +831,9 @@ func (c *Config) Validate() error {
 		bad("api.bootstrap_token_file: holds a token, not a path; write the token into a file (mode 0600) and name the file here")
 	case strings.ContainsAny(f, "\r\n"):
 		bad("api.bootstrap_token_file: must be a single-line path")
+	}
+	if c.API.MaxWatches < 0 {
+		bad("api.max_watches: must be 0 (no cap) or more")
 	}
 	c.UI.validate(bad)
 	c.History.validate(bad)

@@ -1,7 +1,11 @@
 # Vendored API contract
 
 These files are copied unchanged from the [spec repository](https://github.com/angelia-dev/spec).
-`openapi/angelia.v1.yaml` is at commit `9b09695` ("feat(openapi): owner labels on sinks and subscriptions (0.18.0) (#32)",
+`openapi/angelia.v1.yaml` is at commit `7a5eed6` ("feat(openapi): 429 too-many-failed-auth and 409
+watch-limit-reached (0.19.0) (#35)", spec 0.19.0) on the spec repository's `main`. Spec 0.19.0 adds the two problem
+types and the `429` response of every operation (spec docs/api.md items 64 and 65); the MCP tool contract and the
+event schemas are unchanged.
+Before that, `openapi/angelia.v1.yaml` is at commit `9b09695` ("feat(openapi): owner labels on sinks and subscriptions (0.18.0) (#32)",
 spec 0.18.0) on the spec repository's `main`.
 Spec 0.18.0 adds owner `labels` to sinks and subscriptions and the `label` filter to their lists (spec docs/api.md item 63);
 the MCP tool contract and the event schemas are unchanged.

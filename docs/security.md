@@ -159,7 +159,7 @@ Repudiation, Information disclosure, Denial of service and Elevation of privileg
 | I | A watch or a generic HTTP source reads an internal URL (SSRF) | default-deny of loopback, private, link-local, CGNAT and special ranges on every resolved address, at the URL check and at dial time; redirects re-checked per hop, at most 5 ([ADR 0040](adr/0040-ssrf-guard-hostname-allowlist-and-redirects.md), `internal/netguard/guard.go`, `dial.go`); base URLs of built-in kinds come from the instance config only ([private-registries.md](private-registries.md)); `http-json`/`http-regex` watches need `admin` ([generic-sources.md](generic-sources.md#who-can-create-these-watches)) | `http.allow_networks` opens a whole prefix to every source and sink, including generic watches of an admin; a name in `allow_private_hosts` whose DNS an attacker controls can point at another internal host (not metadata) | mitigated |
 | I | A registry credential is sent to another host (redirect, OCI token realm, `Link` header) | host-bound secrets re-checked on every hop ([ADR 0024 §2](adr/0024-secrets-encrypted-at-rest.md#2-who-may-reference-a-secret)); credentialed chains refuse downgrade (`apiclient.GuardRedirects`); OCI tokens go only to the registry endpoint, `Link` must keep its origin ([ADR 0037 D43](adr/0037-oci-source-registry-selection-and-token-auth.md)) | env-based instance tokens (`sources.<kind>.token_env`) are not host-bound in the store sense; they are scoped by the source's `base_url` | mitigated |
 | D | A hostile registry returns huge or endless responses | response bodies capped (10 MiB default, 64 MiB for `registry.npmjs.org`, `pypi.org` and `index.crates.io`, 2 MiB for generic sources), client timeouts, at most 1,000 versions per generic fetch (`internal/netguard/client.go`, `limiter.go`, [generic-sources.md](generic-sources.md#limits)) | — | mitigated |
-| D | Angelia is used to flood a registry | per-host limiter with configurable budgets ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md)); backoff on errors ([ADR 0009](adr/0009-scheduler-target-leases-and-backoff.md)); a watch interval is at least 5 minutes, in the watch file and through the API ([watch-file.md](watch-file.md)) | no limit was found on the number of watches a `write` token can create | follow-up 6 |
+| D | Angelia is used to flood a registry | per-host limiter with configurable budgets ([ADR 0027](adr/0027-configurable-per-host-rate-limits.md)); backoff on errors ([ADR 0009](adr/0009-scheduler-target-leases-and-backoff.md)); a watch interval is at least 5 minutes, in the watch file and through the API ([watch-file.md](watch-file.md)); a cap on the number of watches (`internal/api/watches.go`) | the API creates no watch beyond `api.max_watches` (default 1000, [configuration.md](configuration.md#watch-limit)); the cap is per instance, so one `write` token can use all of it, and it does not limit the watch file | mitigated |
 
 ### 4.2 Store (SQLite or Postgres, TB4)
 
@@ -297,8 +297,9 @@ Gaps found while writing this model, for the maintainer to turn into issues (or 
    and the expected mode is documented beside the key-file rules.
 5. **Durable audit trail.** Decide whether audit records stay log-only (document shipping logs off the host)
    or go to a store table; and extend them to watch, sink and subscription writes.
-6. **Limit watch creation.** A per-instance (or per-token) cap on watches, so a `write` token cannot
-   multiply outgoing fetches.
+6. **Limit watch creation.** Done: `api.max_watches` caps the watches of an instance (default 1000, `0` = no
+   cap; [configuration.md](configuration.md#watch-limit)). A per-token cap was not taken: it needs a column on
+   watches, and a token's watches outlive it.
 7. **Accept the Proposed ADRs this model relies on**: 0009, 0011, 0012, 0016, 0019, 0036, 0037 and 0039
    (cited here), and 0005, 0038 and 0041 are still *Proposed*.
 8. **Bind API-referenced env tokens to hosts.** Give each `api.allowed_env` entry a host list (or refuse

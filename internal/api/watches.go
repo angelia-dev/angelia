@@ -368,6 +368,11 @@ func (s *Server) applyWatch(ctx context.Context, tx store.APITx, w watchfile.Wat
 	pol := w.PolicyJSON()
 	change := ChangeUnchanged
 	if cur == nil {
+		// Last of the refusals of a create; the transaction rolls back a
+		// target created above.
+		if err := s.checkWatchCap(ctx, tx); err != nil {
+			return "", err
+		}
 		if err := tx.CreateWatch(ctx, watchRow(s.opts.NewID(), t.ID, w)); err != nil {
 			return "", err
 		}
@@ -407,6 +412,25 @@ func (s *Server) applyWatch(ctx context.Context, tx store.APITx, w watchfile.Wat
 		}
 	}
 	return change, nil
+}
+
+// checkWatchCap refuses a new watch once the instance has api.max_watches of
+// them (spec docs/api.md decision 65). It runs in the transaction of the
+// insert, so concurrent creates cannot pass the cap together. Updates never
+// reach it, and neither does the watch file.
+func (s *Server) checkWatchCap(ctx context.Context, tx store.APITx) error {
+	limit := s.opts.API.MaxWatches
+	if limit == 0 {
+		return nil
+	}
+	n, err := tx.CountWatches(ctx)
+	if err != nil {
+		return err
+	}
+	if n >= int64(limit) {
+		return problem(SlugWatchLimitReached, "the instance has %d watches and api.max_watches is %d: delete a watch, or ask the operator to raise the limit", n, limit)
+	}
+	return nil
 }
 
 // watchRow is the store row of an API watch. Interval is always set:

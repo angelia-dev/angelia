@@ -91,6 +91,10 @@ type APITx interface {
 	GetSubscription(ctx context.Context, id string) (Subscription, error)
 	GetDelivery(ctx context.Context, id string) (Delivery, error)
 	ConsumerByName(ctx context.Context, name string) (Consumer, error)
+	// CountWatches returns the number of watches, of either owner. API
+	// transactions are serialized on every engine (ADR 0028 §2), so a count
+	// stays true until the transaction that read it ends.
+	CountWatches(ctx context.Context) (int64, error)
 	// MaxEventSeq and HighestPrunedSeq are the reads of [APIReader] and
 	// [Store] inside the transaction, so a create reads its start position
 	// (`latest` is MaxEventSeq, `earliest` is HighestPrunedSeq) in the

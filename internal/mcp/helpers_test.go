@@ -43,7 +43,7 @@ func (fakeAuth) Authenticate(_ context.Context, token string) (api.Principal, er
 }
 
 // realAPI runs the REST API on an empty SQLite store with fakeAuth.
-func realAPI(t *testing.T) (*httptest.Server, *sqlite.Store) {
+func realAPI(t *testing.T, cfg ...config.API) (*httptest.Server, *sqlite.Store) {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "api.db"), log)
@@ -55,8 +55,12 @@ func realAPI(t *testing.T) (*httptest.Server, *sqlite.Store) {
 	if err := reg.Register(pypi.New(pypi.DefaultBaseURL, &http.Client{})); err != nil {
 		t.Fatal(err)
 	}
+	var apiCfg config.API
+	if len(cfg) > 0 {
+		apiCfg = cfg[0]
+	}
 	h, err := api.New(api.Options{
-		Store: st, Auth: fakeAuth{}, Sources: reg, Logger: log, API: config.API{},
+		Store: st, Auth: fakeAuth{}, Sources: reg, Logger: log, API: apiCfg,
 		Plugins: []api.PluginInfo{{Kind: "pypi", Interface: "source", Runtime: "builtin", Version: "0.1.0"}},
 	})
 	if err != nil {

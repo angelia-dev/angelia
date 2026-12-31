@@ -42,6 +42,7 @@ Check a configuration with `angelia config check [--config FILE]`.
 | `exec.commands.<name>` | none | empty | a command an [exec sink](exec.md) may run: `argv` (required; `argv[0]` an absolute path, no shell), `dir`, `env` (names, never `ANGELIA_`), `timeout` (`1s` to `12s`, default `10s`), `max_concurrent` (1 to 8, default 1). Linux and macOS only; without a command the `exec` sink kind does not exist |
 | `api.allowed_env` | none | empty | list of environment variable names; never a name starting with `ANGELIA_` |
 | `api.bootstrap_token_file` | `ANGELIA_API_BOOTSTRAP_TOKEN_FILE` | empty | path of a file holding one API token, stored as the first admin token; see [API tokens](#api-tokens) |
+| `api.max_watches` | none | `1000` | whole number, `0` or more; `0` means no cap; see [Watch limit](#watch-limit) |
 | `ui.public_url` | none | empty | `https://host[:port]`, no path; `http://` only for a loopback host |
 | `ui.github.client_id` | none | empty | the client id of a GitHub OAuth App; `ui.github` is optional when `ui.oidc` lists a provider |
 | `ui.github.client_secret_env` | none | empty | name of the environment variable holding the client secret |
@@ -381,6 +382,28 @@ under `/v1/` on the `listen` address. The vendored copy is in `api/openapi/`.
   Replays, secret writes, token creates and revocations, and consumer creates, filter changes and
   deletes also write an `api audit` record (with the actor's token id and name; never a token or a
   hash); consumer acks are frequent and are only in the access log.
+
+### Watch limit
+
+Each watch adds requests to an upstream, so `api.max_watches` (default `1000`, `0` = no cap) limits how many
+watches a `write` token can create:
+
+```yaml
+api:
+  max_watches: 5000
+```
+
+- A `PUT /v1/watches/{name}` that would **create** a watch when the instance already has that many or more
+  gets `409 watch-limit-reached` and writes nothing, also with `dry_run=true`. The admin UI shows the reason
+  in the watch form, and the MCP tool `add_watch` returns the same problem.
+- Every watch counts, those of the watch file and of `angelia serve --watches` included. The watch file is
+  never refused, so it can take the instance above the limit.
+- Updating or adopting an existing watch is never refused, even above the limit. Deleting one frees its place.
+- The limit is per instance, not per token, and applies to `admin` tokens too. It is checked in the
+  transaction that inserts the watch, so concurrent creates cannot pass it. Replicas sharing a Postgres
+  database should have the same value: each applies its own.
+- `angelia apply` sends its watches one at a time and deletes after it creates, so near the limit it can stop
+  part way, also with `--prune`, and its `--dry-run` checks each watch against the current count only.
 
 ## Admin UI
 

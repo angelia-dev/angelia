@@ -26,6 +26,7 @@ var covers = map[string]string{
 	"CountDeliveriesByStatus":      "CountDeliveriesByStatus",
 	"CountDueTargets":              "LeaseDueTargets",
 	"CountSecretsByKeyID":          "SecretCRUD",
+	"CountWatches":                 "CountWatches",
 	"CreateAPIToken":               "APITokenCRUD",
 	"CreateConsumer":               "ConsumerCRUD",
 	"CreateSecret":                 "SecretCRUD",

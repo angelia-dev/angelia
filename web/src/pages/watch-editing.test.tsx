@@ -63,6 +63,25 @@ describe('creating a watch', () => {
     await vi.waitFor(() => expect(screen.queryByRole('form', { name: 'New watch' })).not.toBeInTheDocument())
   })
 
+  it('shows the detail of a refused create at the watch limit', async () => {
+    mockApi({
+      '/v1/me': editor(),
+      '/v1/plugins': plugins,
+      '/v1/watches': page([]),
+      'PUT /v1/watches/flask': problemWith(409, 'Watch limit reached', {
+        type: 'https://github.com/angelia-dev/spec/blob/main/docs/api.md#problem-watch-limit-reached',
+        detail: 'the instance has 1000 watches and api.max_watches is 1000',
+      }),
+    })
+    renderApp('/ui/watches')
+    const form = await fillNewWatch()
+    await userEvent.click(within(form).getByRole('button', { name: 'Create watch' }))
+    const alert = await within(form).findByRole('alert')
+    expect(alert).toHaveTextContent('Watch limit reached')
+    expect(alert).toHaveTextContent('the instance has 1000 watches and api.max_watches is 1000')
+    expect(within(form).getByLabelText(/^Name/)).toHaveValue('flask') // the input is kept
+  })
+
   it('keeps free coordinate rows while typing for a source with no coordinate schema', async () => {
     const api = mockApi({
       '/v1/me': editor(),
