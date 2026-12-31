@@ -612,3 +612,19 @@ SELECT * FROM adoption ORDER BY kind, name;
 
 -- name: DeleteAdoption :execrows
 DELETE FROM adoption WHERE kind = ? AND name = ?;
+
+-- `angelia restore` (issue #324). These name only the columns they need, so
+-- that they also run on an older snapshot, which restore does not migrate.
+
+-- name: CountUsableAPITokens :one
+SELECT count(*) FROM api_token
+WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CAST(sqlc.arg(now) AS INTEGER));
+
+-- name: CountUsableUISessions :one
+SELECT count(*) FROM ui_session
+WHERE revoked_at IS NULL AND expires_at > sqlc.arg(now)
+  AND last_seen_at > sqlc.arg(idle_since) AND created_at > sqlc.arg(created_since);
+
+-- name: RevokeAllUISessions :exec
+UPDATE ui_session SET revoked_at = CAST(sqlc.arg(revoked_at) AS INTEGER), revoked_by = CAST(sqlc.arg(revoked_by) AS TEXT)
+WHERE revoked_at IS NULL;

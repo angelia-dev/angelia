@@ -94,3 +94,67 @@ func TestBackupRestoreErrors(t *testing.T) {
 		}
 	}
 }
+
+// AC 324: restore reports the active tokens and UI sessions it brought back
+// and warns; --revoke-sessions ends the sessions and leaves the tokens.
+func TestRestoreReportsCredentials(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "angelia.db")
+	cfg := tokenInstance(t, "sqlite://"+db)
+	st := migrateDSN(t, "sqlite://"+db)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	id, tok := apitoken.Generate(now)
+	if err := st.CreateAPIToken(t.Context(), store.APIToken{
+		ID: id, Name: "admin", Scope: store.TokenScopeAdmin, Hash: apitoken.Hash(tok), CreatedAt: now, CreatedBy: apitoken.CreatedByLocal,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []string{"a", "b"} {
+		if err := st.CreateUISession(t.Context(), store.UISession{
+			ID: sid, Hash: apitoken.Hash(sid), Provider: "github", Subject: "1", Login: "u",
+			CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := filepath.Join(t.TempDir(), "snap.db")
+	if _, errOut, err := runCLI(t, "backup", "--config", cfg, "--out", snap); err != nil {
+		t.Fatalf("backup: %v (%s)", err, errOut)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restore := func(args ...string) string {
+		t.Helper()
+		_, errOut, err := runCLI(t, append([]string{"restore", "--config", cfg, "--from", snap, "--force"}, args...)...)
+		if err != nil {
+			t.Fatalf("restore: %v (%s)", err, errOut)
+		}
+		return errOut
+	}
+	check := func(out string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("output lacks %q:\n%s", w, out)
+			}
+		}
+	}
+	check(restore(),
+		"active API tokens: 1, active UI sessions: 2",
+		"warning: tokens and sessions revoked after the snapshot was taken are active again",
+		"angelia token list", "angelia token revoke", "--revoke-sessions")
+	out := restore("--revoke-sessions")
+	check(out, "ended every UI session", "(2 were active)",
+		"active API tokens: 1, active UI sessions: 0",
+		"warning: tokens revoked after the snapshot was taken are active again")
+
+	st = migrateDSN(t, "sqlite://"+db)
+	defer func() { _ = st.Close() }()
+	if s, err := st.UISessionByID(t.Context(), "a"); err != nil || s.RevokedAt == nil {
+		t.Fatalf("session: %+v, %v", s, err)
+	}
+	if n, err := st.CountActiveAdminTokens(t.Context(), time.Now()); err != nil || n != 1 {
+		t.Fatalf("admin tokens: %d, %v", n, err)
+	}
+}
