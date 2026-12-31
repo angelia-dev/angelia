@@ -17,8 +17,8 @@ is made on the instance, in [section 4](#4-create-your-first-api-token). These n
   `token list` and `token revoke`;
 - `angelia mcp` and the `/mcp` endpoint.
 
-These work without a token: `/healthz`, `/readyz` and `/metrics` on the listen address, `angelia serve`,
-`angelia config check`, `angelia healthcheck`, `angelia webhook secret new`, `angelia token generate`,
+These work without a token: `/healthz`, `/readyz` and `/metrics` (on the listen address, or on `metrics.listen` when set),
+`angelia serve`, `angelia config check`, `angelia healthcheck`, `angelia webhook secret new`, `angelia token generate`,
 `angelia token create --local`, `angelia version`, and push delivery configured from the watch file. To change what
 is watched, edit the watch file and restart the process, or use the API with a token.
 

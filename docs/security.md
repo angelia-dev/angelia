@@ -120,7 +120,7 @@ flowchart LR
     MCP["/mcp"]
     UI["/ui (embedded SPA)"]
     WA["/ui/auth (sign-in)"]
-    MET["/metrics /healthz /readyz<br/>(no auth)"]
+    MET["/metrics /healthz /readyz<br/>(no auth; /metrics on metrics.listen when set)"]
   end
   IDP["GitHub OAuth / OIDC providers"]
   DB[("store")]
@@ -218,7 +218,7 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 | S | Tokens sniffed on the wire | Angelia serves plain HTTP; TLS is the reverse proxy's job (documented) | an operator who exposes the listen port directly sends tokens in clear. Angelia sends no `Strict-Transport-Security` header; the reverse proxy or CDN must add it, or a first plain-http visit can be downgraded | accepted (documented) |
 | T | Lost update when two clients edit one object | conditional writes with `ETag`/`If-Match` ([admin-ui.md](admin-ui.md)) | — | mitigated |
 | R | A principal denies having changed something | `api audit` records with actor id and name for replays, secret writes, token creates and revokes, UI session revokes, adoptions, consumer changes; one access-log record per request ([configuration.md, REST API](configuration.md#rest-api), [ADR 0030 T12](adr/0030-api-tokens.md)) | audit records live only in the process log: not stored, not tamper-evident, and not written for every watch, sink or subscription change; `history.retention` (90 days by default) deletes events and finished deliveries hourly, and ended UI sessions after 7 days, so delivery history is not a long-term record ([configuration.md, Retention](configuration.md#retention)) | follow-up 5 |
-| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; [operations/metrics.md](operations/metrics.md) says not to publish it and to restrict it at the proxy | `/metrics` on the public listen address reveals counts, source kinds and limiter host entries to anyone; `angelia_build_info{version}` and the Go collector's `go_info` (Go version) let anyone fingerprint the build | follow-up 1 |
+| I | Unauthenticated endpoints leak information | only `/healthz`, `/readyz` and `/metrics` skip auth; metrics have closed label sets, never a watch, package, sink or subscription name ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)); `--metrics=false`; `metrics.listen` moves `/metrics` to a separate address ([operations/metrics.md](operations/metrics.md#separate-listen-address)) | without `metrics.listen` (the default), `/metrics` is on the listen address: if that is public, anyone reads counts, source kinds, limiter host entries and, from `angelia_build_info{version}` and `go_info`, the build | mitigated (opt-in) |
 | I | Build fingerprinting by a `read` principal | `GET /v1/version` needs `read` and returns version, commit, build time and Go version, nothing about config or host (`internal/api/version.go`) | lets a read token match the instance to known CVEs | accepted |
 | I | Watch names, coordinates and labels exposed to a `read` principal | by design: `read` sees the configuration except secret values; sinks mask `x-angelia-secret` values ([ADR 0024 §7](adr/0024-secrets-encrypted-at-rest.md#7-write-only-everywhere)) | — | mitigated |
 | D | Flood of requests or token guesses | `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s (`internal/supervisor/supervisor.go`), 1 MiB bodies, at most 1,000 open event streams (`internal/api/server.go`), malformed tokens rejected before any store read; after 20 failed authentications of a client in a minute the next failures get `429`, with a metric and an audit record (`internal/authlimit`, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)) | the throttle never refuses valid credentials, so it runs after the check: each well-formed guess still costs one store read, and there is no cap on concurrent token lookups (accepted in [ADR 0030 T11](adr/0030-api-tokens.md)). Counts are per process | accepted |
@@ -285,9 +285,9 @@ Full table in [ADR 0042, Threat cases](adr/0042-exec-sink.md#threat-cases); summ
 
 Gaps found while writing this model, for the maintainer to turn into issues (or to accept as risks):
 
-1. **Protect `/metrics`.** Offer a separate metrics listen address, or an optional bearer token, so the
-   public port does not expose metrics ([ADR 0019](adr/0019-prometheus-metrics-on-the-listen-address.md)
-   §4 anticipated "a later story"). Until then, refuse `/metrics` at the reverse proxy.
+1. **Protect `/metrics`.** Done: `metrics.listen` serves `/metrics` on a separate address, so the public
+   port does not expose it ([ADR 0019 amendment](adr/0019-prometheus-metrics-on-the-listen-address.md),
+   #325). It is opt-in: without it, refuse `/metrics` at the reverse proxy.
 2. **Trusted-proxy setting, then failed-auth throttling.** Done (#326, [ADR 0047](adr/0047-trusted-proxies-and-failed-auth-throttling.md)):
    `http.trusted_proxies`, and `429` for a client's further failed authentications. The global cap on
    concurrent token lookups of [ADR 0030 T11](adr/0030-api-tokens.md) (question 7) stays an accepted risk.

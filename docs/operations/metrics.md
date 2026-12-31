@@ -1,6 +1,6 @@
 # Metrics
 
-`angelia serve` exposes Prometheus metrics at `GET /metrics` on the `listen` address, next to `/healthz` and `/readyz` ([ADR 0019](../adr/0019-prometheus-metrics-on-the-listen-address.md)). `--metrics=false` turns the endpoint off.
+`angelia serve` exposes Prometheus metrics at `GET /metrics` on the `listen` address, next to `/healthz` and `/readyz`, or on [its own address](#separate-listen-address) when `metrics.listen` is set ([ADR 0019](../adr/0019-prometheus-metrics-on-the-listen-address.md)). `--metrics=false` turns the endpoint off.
 
 ```yaml
 scrape_configs:
@@ -9,7 +9,26 @@ scrape_configs:
       - targets: ["angelia:8080"]
 ```
 
-The endpoint has no authentication, like the probes. It carries no secrets, package names, watch names or URLs (see [Cardinality](#cardinality)), but it does reveal host names of upstream registries and queue sizes: do not publish it to the internet. Restrict it with a network policy or a reverse proxy, as you would the probes.
+The endpoint has no authentication, like the probes. It carries no secrets, package names, watch names or URLs (see [Cardinality](#cardinality)), but it does reveal host names of upstream registries and queue sizes: do not publish it to the internet. Set `metrics.listen`, or restrict it with a network policy or a reverse proxy, as you would the probes.
+
+## Separate listen address
+
+When the `listen` address is public, move the metrics to an address only Prometheus can reach ([configuration](../configuration.md), env `ANGELIA_METRICS_LISTEN`):
+
+```yaml
+listen: ":8080"
+metrics:
+  listen: "127.0.0.1:9090"   # in a container: ":9090", and do not publish the port
+```
+
+- `/metrics` is then served only there, and the `listen` address answers `404` for it. That server serves nothing else: `/healthz` and `/readyz` stay on `listen`.
+- It works with every `--roles` selection. If the address cannot be bound, `serve` fails at start.
+- It has no authentication either, and no TLS: bind it to an internal interface or protect it with a network policy.
+- `--metrics=false` turns metrics off; nothing listens on `metrics.listen` then.
+
+Point the scrape target at the metrics port (`angelia:9090` in the example above with `":9090"`).
+
+## Grafana
 
 A Grafana dashboard is in [`deploy/grafana/angelia.json`](../../deploy/grafana/angelia.json) (import it, then pick your Prometheus data source).
 

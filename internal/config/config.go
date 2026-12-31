@@ -79,6 +79,7 @@ func reveal(s secret) string { return string(s.Reveal()) }
 type Config struct {
 	Instance Instance          `yaml:"instance"`
 	Listen   string            `yaml:"listen"`
+	Metrics  Metrics           `yaml:"metrics"`
 	Roles    []string          `yaml:"roles"`
 	Database Database          `yaml:"database"`
 	Secrets  Secrets           `yaml:"secrets"`
@@ -118,6 +119,14 @@ type fileConfig struct {
 // the CloudEvents source attribute angelia://<instance>/watches/<watch_id>.
 type Instance struct {
 	Name string `yaml:"name"`
+}
+
+// Metrics configures the Prometheus endpoint (ADR 0019).
+type Metrics struct {
+	// Listen is the host:port of a separate server that serves only
+	// /metrics; the main address then answers 404 for it. Empty: /metrics
+	// is served on Listen. Env ANGELIA_METRICS_LISTEN.
+	Listen string `yaml:"listen"`
 }
 
 // Database configures the store.
@@ -601,6 +610,7 @@ func applyEnv(cfg *Config, env map[string]string) error {
 	}
 	str("INSTANCE_NAME", &cfg.Instance.Name)
 	str("LISTEN", &cfg.Listen)
+	str("METRICS_LISTEN", &cfg.Metrics.Listen)
 	str("DATABASE_DSN", &cfg.Database.DSN)
 	str("SECRETS_KEY_FILE", &cfg.Secrets.KeyFile)
 	if v, ok := env[KeyEnv]; ok && v != "" {
@@ -683,10 +693,12 @@ func (c *Config) Validate() error {
 		bad("instance.name %q: must match ^[a-z0-9][a-z0-9.-]{0,62}$ (lower-case letters, digits, '.' and '-', 1-63 characters, starting with a letter or digit)", c.Instance.Name)
 	}
 
-	if _, port, err := net.SplitHostPort(c.Listen); err != nil {
-		bad("listen %q: must be host:port", c.Listen)
-	} else if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
-		bad("listen %q: invalid port", c.Listen)
+	listenHost, listenPort := checkListen("listen", c.Listen, bad)
+	if c.Metrics.Listen != "" {
+		host, port := checkListen("metrics.listen", c.Metrics.Listen, bad)
+		if port != 0 && port == listenPort && sameHost(host, listenHost) {
+			bad("metrics.listen %q: must differ from listen %q", c.Metrics.Listen, c.Listen)
+		}
 	}
 
 	if u, err := url.Parse(c.Database.DSN); err != nil || u.Scheme == "" {
@@ -879,6 +891,37 @@ func (c *Config) Validate() error {
 	c.UI.validate(bad)
 	c.History.validate(bad)
 	return errors.Join(errs...)
+}
+
+// checkListen reports a listen address that is not host:port with a port
+// from 1 to 65535. The returned port is 0 for such an address.
+func checkListen(key, addr string, bad func(string, ...any)) (string, int) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		bad("%s %q: must be host:port", key, addr)
+		return "", 0
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
+		bad("%s %q: invalid port", key, addr)
+		return "", 0
+	}
+	return host, p
+}
+
+// sameHost reports whether two listen hosts, on one port, name the same
+// address. An empty or unspecified host covers every address. Names are not
+// resolved: two spellings that only DNS joins fail when serve binds.
+func sameHost(a, b string) bool {
+	ipA, errA := netip.ParseAddr(a)
+	ipB, errB := netip.ParseAddr(b)
+	switch {
+	case a == "" || b == "" || (errA == nil && ipA.IsUnspecified()) || (errB == nil && ipB.IsUnspecified()):
+		return true
+	case errA == nil && errB == nil:
+		return ipA == ipB
+	}
+	return strings.EqualFold(a, b)
 }
 
 // validateAuth checks sources.<k>.auth. Only references are accepted, so a
