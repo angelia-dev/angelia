@@ -441,6 +441,39 @@ func TestGitHubPaging(t *testing.T) {
 	}
 }
 
+// The tags listing the github-release source probes (ADR 0046): one tag per
+// release, newest first; its ETag moves only with a new release, and a 304
+// to it is free like any other.
+func TestGitHubTags(t *testing.T) {
+	clk := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	s := New(fastConfig(func(b *Behaviour) { b.History, b.ReleasesPerHour = 5, 1 }), WithClock(clk.now))
+	path := "/github/repos/bench/pkg-00000/tags?per_page=2"
+	var tags []struct {
+		Name string `json:"name"`
+	}
+	w := get(t, s, path)
+	if err := json.Unmarshal(w.Body.Bytes(), &tags); err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 2 || tags[0].Name != "v1.4.0" || tags[1].Name != "v1.3.0" {
+		t.Errorf("tags page 1 = %+v, want [v1.4.0 v1.3.0]", tags)
+	}
+	etag := w.Header().Get("ETag")
+	if w := get(t, s, path, "If-None-Match", etag); w.Code != http.StatusNotModified {
+		t.Errorf("unchanged tags: status %d, want 304", w.Code)
+	}
+	if rel := get(t, s, "/github/repos/bench/pkg-00000/releases?per_page=2"); rel.Header().Get("ETag") == etag {
+		t.Error("the tags and releases listings share an ETag")
+	}
+	clk.add(24 * time.Hour) // 1 release an hour over 10 packages
+	if w := get(t, s, path, "If-None-Match", etag); w.Code != http.StatusOK {
+		t.Errorf("after a new release: status %d, want 200", w.Code)
+	}
+	if st := s.Stats().Ecosystems["github"]; st.Seen != 0 || st.NotModified != 1 || st.Published == 0 {
+		t.Errorf("stats = %+v: the tags listing never counts as seen", st)
+	}
+}
+
 func TestOCITagsPaging(t *testing.T) {
 	s := New(fastConfig(func(b *Behaviour) { b.History = 12 }))
 	var doc struct {

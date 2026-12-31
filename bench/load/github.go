@@ -47,6 +47,14 @@ const (
 	targetETagHitRate = 0.90
 	// githubRunHours is how long #64 asks the run to last.
 	githubRunHours = 24
+	// targetChargedPerCheck is ADR 0046's target: requests charged to the
+	// token per check after the first cycle (a 90% hit rate at one request
+	// per check).
+	targetChargedPerCheck = 0.10
+	// maxSentPerCheck keeps angelia's own limiter for api.github.com (every
+	// request counted, 304 included) well inside its budget for 2,000
+	// repositories at one hour (ADR 0046).
+	maxSentPerCheck = 1.5
 )
 
 // GitHubBudgetLimit is api.github.com's built-in authenticated limit in
@@ -202,6 +210,12 @@ type GitHubResult struct {
 	ETagHitRate    float64 `json:"etag_hit_rate"`
 	RequestHitRate float64 `json:"request_304_rate"`
 	WindowChecks   float64 `json:"window_checks"`
+	// ChargedPerCheck and SentPerCheck are ADR 0046's figures, in Window:
+	// charged responses (every class but 304), and every attempt (304 and
+	// attempts without a response included), divided by the checks (ok +
+	// not_modified + error).
+	ChargedPerCheck float64 `json:"charged_requests_per_check"`
+	SentPerCheck    float64 `json:"sent_requests_per_check"`
 	// Charged are the responses GitHub charges to the primary limit: all
 	// but 304 and attempts without a response. PeakHour is the most in any
 	// 60 minutes of the run (the whole run if it is shorter).
@@ -238,6 +252,16 @@ func (s GitHubSample) charged() float64 {
 // successes are the checks that got an answer: ok and not_modified.
 func (s GitHubSample) successes() float64 {
 	return s.Fetches["ok"] + s.Fetches["not_modified"]
+}
+
+// sent counts every attempt, whatever its outcome: what angelia's own
+// limiter counts.
+func (s GitHubSample) sent() float64 {
+	var n float64
+	for _, v := range s.Responses {
+		n += v
+	}
+	return n
 }
 
 func (s GitHubSample) checks() float64 {
@@ -648,6 +672,10 @@ func (g *GitHubResult) finish(cycle *GitHubSample) {
 	if n := r["2xx"] + r["304"]; n > 0 {
 		g.RequestHitRate = r["304"] / n
 	}
+	if n := f["ok"] + f["not_modified"] + f["error"]; n > 0 {
+		g.ChargedPerCheck = g.Window.charged() / n
+		g.SentPerCheck = g.Window.sent() / n
+	}
 }
 
 // evaluateGitHub fills the checks of benchmark 3 (#64's acceptance
@@ -671,7 +699,18 @@ func (r *Report) evaluateGitHub(duration time.Duration) {
 	// The hit rate is information, not pass/fail: the maintainer's decision
 	// on 2026-11-09 (#64) judges benchmark 3 by the budget, because GitHub
 	// changes a releases listing's ETag without a new release (60% measured).
-	hit := check("ETag hit rate after the first cycle", fmt.Sprintf("> %.0f%% (information)", targetETagHitRate*100),
+	// ADR 0046: judged on charged requests per check; sent requests per
+	// check keep angelia's own limiter inside its budget.
+	// Without a window after the first cycle they cannot be measured, which
+	// the notes say; they do not make the run incomplete then.
+	perCheck := g.Window.Fetches["ok"] + g.Window.Fetches["not_modified"] + g.Window.Fetches["error"]
+	charged := check("requests charged per check after the first cycle", fmt.Sprintf("<= %.2f", targetChargedPerCheck),
+		fmt.Sprintf("%.3f over %.0f checks", g.ChargedPerCheck, perCheck), windowed, g.ChargedPerCheck <= targetChargedPerCheck)
+	sent := check("requests sent per check after the first cycle", fmt.Sprintf("< %.1f", maxSentPerCheck),
+		fmt.Sprintf("%.3f", g.SentPerCheck), windowed, g.SentPerCheck < maxSentPerCheck)
+	charged.Optional, sent.Optional = !windowed, !windowed
+	r.Checks = append(r.Checks, charged, sent)
+	hit := check("ETag hit rate after the first cycle (checks that cost nothing)", fmt.Sprintf("> %.0f%% (information)", targetETagHitRate*100),
 		fmt.Sprintf("%.2f%% of %.0f checks", g.ETagHitRate*100, g.Window.Fetches["ok"]+g.Window.Fetches["not_modified"]),
 		windowed, g.ETagHitRate > targetETagHitRate)
 	hit.Optional = true
@@ -689,7 +728,7 @@ func (r *Report) evaluateGitHub(duration time.Duration) {
 		r.Notes = append(r.Notes, fmt.Sprintf("measured for %v, less than the %d h of angelia-dev/angelia#64: a smoke run, not the benchmark", duration, githubRunHours))
 	}
 	if g.CycleAt.IsZero() && measured {
-		r.Notes = append(r.Notes, "the first cycle did not end (successful checks did not reach the number of watches after the warm-up): the ETag hit rate is not measured; raise BENCH_DURATION")
+		r.Notes = append(r.Notes, "the first cycle did not end (successful checks did not reach the number of watches after the warm-up): the requests per check and the ETag hit rate are not measured; raise BENCH_DURATION")
 	}
 	if g.Run.Responses["4xx"] > 0 {
 		r.Notes = append(r.Notes, fmt.Sprintf("%.0f other 4xx responses (404: a repository renamed away or deleted; see angelia.log)", g.Run.Responses["4xx"]))
@@ -748,7 +787,9 @@ func (g *GitHubResult) markdown(interval string, watches int) string {
 	}
 	rowF("whole run", g.Run.Fetches)
 	rowF("after the first cycle", g.Window.Fetches)
-	p("\nETag hit rate after the first cycle: **%.2f%%** of checks answered 304 (%.2f%% of 2xx+304 responses; later pages of a changed listing are never conditional).\n",
+	p("\nAfter the first cycle: **%.3f requests charged per check** (every response but 304, over ok + not_modified + error checks; ADR 0046's target is %.2f) and %.3f requests sent per check (304s included, what angelia's own limiter counts; under %.1f).\n",
+		g.ChargedPerCheck, targetChargedPerCheck, g.SentPerCheck, maxSentPerCheck)
+	p("ETag hit rate after the first cycle (information, checks that cost nothing): **%.2f%%** of checks answered not modified (%.2f%% of 2xx+304 responses; a check is the tags probe, plus the releases listing when ADR 0046 calls for it; later pages of a changed listing are never conditional).\n",
 		g.ETagHitRate*100, g.RequestHitRate*100)
 	pauses := slices.Sorted(maps.Keys(g.Run.Pauses))
 	var ps []string

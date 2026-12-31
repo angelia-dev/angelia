@@ -19,7 +19,7 @@ Each ecosystem lives under its own prefix, which is the source's base URL
 | `pypi` | `http://HOST/pypi` | `GET /pypi/pypi/{name}/json` (PyPI JSON API) | `internal/source/pypi` |
 | `npm` | `http://HOST/npm` | `GET /npm/{name}` (packument) | `internal/source/npm` |
 | `crates` | `http://HOST/crates` | `GET /crates/{nn}/{nn}/{name}` (sparse index file, one JSON line per version); `GET /crates/api/v1/crates/{name}/versions` (crates.io API) | `internal/source/crates` (index; with a custom index it reads no API, so versions carry no publication time), crates plugin (`bench/plugins/crates`, API) |
-| `github` | `http://HOST/github` | `GET /github/repos/{owner}/{name}/releases?per_page=&page=` | `internal/source/githubrelease` |
+| `github` | `http://HOST/github` | `GET /github/repos/{owner}/{name}/releases?per_page=&page=`; `GET /github/repos/{owner}/{name}/tags?per_page=&page=` (one tag per release, newest first, name and commit only: the probe of [ADR 0046](../../docs/adr/0046-github-release-change-detection.md)) | `internal/source/githubrelease` |
 | `oci` | `http://HOST/oci` | `GET /oci/v2/{owner}/{name}/tags/list?n=&last=` (distribution spec, lexical order, `Link` for the next page), `GET /oci/v2/` | none yet |
 
 Package names are `pkg-00000` to `pkg-<packages-1>`. GitHub and OCI repositories are

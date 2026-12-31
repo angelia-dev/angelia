@@ -64,6 +64,7 @@ func New(c *Config, opts ...Option) *Server {
 	s.mux.HandleFunc("GET /crates/api/v1/crates/{name}/versions", s.handle("crates", renderCrates))
 	s.mux.HandleFunc("GET /crates/{a}/{b}/{name}", s.cratesIndex())
 	s.mux.HandleFunc("GET /github/repos/{owner}/{name}/releases", s.handle("github", renderGitHub))
+	s.mux.HandleFunc("GET /github/repos/{owner}/{name}/tags", s.handle("github", renderGitHubTags))
 	s.mux.HandleFunc("GET /github/rate_limit", s.rateLimit)
 	s.mux.HandleFunc("GET /oci/v2/{owner}/{name}/tags/list", s.handle("oci", renderOCI))
 	s.mux.HandleFunc("GET /oci/v2/{$}", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, map[string]any{}) })
@@ -344,7 +345,7 @@ func (s *Server) handle(name string, render renderer) http.HandlerFunc {
 		}
 		now := s.now()
 		n := e.count(i, now)
-		etag := fmt.Sprintf("%016x", phaseHash(uint64(n), name+"\x00"+r.URL.RawQuery, i)) //nolint:gosec // n > 0
+		etag := fmt.Sprintf("%016x", phaseHash(uint64(n), name+"\x00"+r.URL.Path+"?"+r.URL.RawQuery, i)) //nolint:gosec // n > 0
 		etag = `"` + etag + `"`
 		if b.ETag == ETagWeak {
 			etag = "W/" + etag
@@ -529,6 +530,26 @@ func renderGitHub(p page, _ http.Header) (any, bool) {
 		rels = append(rels, rel)
 	}
 	return rels, first == 0
+}
+
+// renderGitHubTags serves the tags listing that the github-release source
+// probes (ADR 0046): one tag per release, newest first, name and commit only.
+// Its ETag moves only when a release (and so a tag) is added. It never counts
+// for check lag: the version comes from the releases listing.
+func renderGitHubTags(p page, _ http.Header) (any, bool) {
+	q := p.r.URL.Query()
+	perPage := queryInt(q, "per_page", 30, 1, 100)
+	pageNo := queryInt(q, "page", 1, 1, math.MaxInt32)
+	tags := []any{}
+	first := (pageNo - 1) * perPage
+	for j := first; j < first+perPage && j < p.n; j++ {
+		k := p.n - 1 - j
+		tags = append(tags, map[string]any{
+			"name":   "v" + Version(k),
+			"commit": map[string]any{"sha": fmt.Sprintf("%040x", k+1)},
+		})
+	}
+	return tags, false
 }
 
 func renderOCI(p page, h http.Header) (any, bool) {
