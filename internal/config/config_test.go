@@ -410,6 +410,41 @@ func TestAPIAllowedEnv(t *testing.T) {
 	}
 }
 
+// api.max_watches: 1000 by default, 0 = no cap, negative refused.
+func TestAPIMaxWatches(t *testing.T) {
+	for y, want := range map[string]WatchLimit{
+		"":                                 1000,
+		"api: {}\n":                        1000,
+		"api:\n":                           1000,
+		"api:\n  max_watches:\n":           1000,
+		"api:\n  allowed_env: [A]\n":       1000,
+		"api:\n  max_watches: 0\n":         0,
+		"api:\n  max_watches: 5\n":         5,
+		"api:\n  max_watches: 100000000\n": 100000000,
+	} {
+		path := ""
+		if y != "" {
+			path = writeFile(t, y)
+		}
+		cfg, err := load(t, path)
+		if err != nil || cfg.API.MaxWatches != want {
+			t.Errorf("%q: %v, want max_watches %d", y, err, want)
+		}
+	}
+	for y, want := range map[string]string{
+		"api:\n  max_watches: -1\n":   "api.max_watches",
+		"api:\n  max_watches: many\n": "api.max_watches: must be an integer",
+		"api:\n  max_watches: -0.5\n": "api.max_watches: must be an integer",
+		"api:\n  max_watches: 0.5\n":  "api.max_watches: must be an integer",
+		"api:\n  max_watches: 1.9\n":  "api.max_watches: must be an integer",
+	} {
+		_, err := load(t, writeFile(t, y))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", y, err)
+		}
+	}
+}
+
 // api.bootstrap_token_file (ADR 0030 T4): a path from YAML or
 // ANGELIA_API_BOOTSTRAP_TOKEN_FILE, never the token itself, which is refused
 // without being echoed.

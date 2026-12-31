@@ -22,6 +22,7 @@ func cases(e Engine) []testCase {
 		{"ConfigTxOwnershipAndUniqueNames", testConfigTxOwnershipAndUniqueNames},
 		{"ConsumerCRUD", testConsumerCRUD},
 		{"CountAPITokens", testCountAPITokens},
+		{"CountWatches", testCountWatches},
 		{"CountDeliveriesByStatus", testCountDeliveriesByStatus},
 		{"DeleteConfigKeepsHistory", testDeleteConfigKeepsHistory},
 		{"DeleteWatchKeepsConsumers", testDeleteWatchKeepsConsumers},
