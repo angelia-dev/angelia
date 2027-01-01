@@ -197,8 +197,13 @@ func TestApplyPartialListRemovesNothing(t *testing.T) {
 	if out := check(t, s, partial("4.0.1", "4.0.0!"), nil); !out.IsZero() {
 		t.Errorf("same partial list again: %q", summaries(out.Changes))
 	}
+	// 5.0.0 is missing from the list above and must still count here.
+	out = check(t, s, partial("4.0.2", "4.0.1"), nil)
+	if got, want := summaries(out.Changes), []string{"new 4.0.2 prev=4.0.1 bump=patch backport"}; !slices.Equal(got, want) {
+		t.Errorf("next partial list: %q, want %q", got, want)
+	}
 
-	out = check(t, s, list("4.0.1", "4.0.0!", "3.0.0"), nil)
+	out = check(t, s, list("4.0.2", "4.0.1", "4.0.0!", "3.0.0"), nil)
 	if got, want := summaries(out.Changes), []string{"removed 5.0.0"}; !slices.Equal(got, want) {
 		t.Errorf("complete list: %q, want %q", got, want)
 	}

@@ -23,8 +23,10 @@ On the production instance, the versions below the first page of `cli/cli` (116)
 `home-assistant/core` (up to 900) were marked removed on an ordinary check, and marked returned by the next
 full scan. No event is emitted for either, but the effects are visible:
 
-- removed versions are left out when the greatest known version is computed, so `previous`, `bump` and
-  `backport` of a new version can be wrong when the greatest version sits below the first page;
+- removed versions are left out when the greatest known version is computed, so a new version can lose its
+  `backport` flag when the greatest version sits below the first page;
+- a version held by a cooldown is not emitted while it is marked removed ([policy.md](../policy.md)), so one
+  that sits below the first page can be withheld although upstream still lists it;
 - the versions API and MCP show versions as removed that upstream still lists;
 - the log reports removals and returns that never happened.
 
@@ -35,8 +37,10 @@ full scan. No event is emitted for either, but the effects are visible:
    which is what every other source returns.
 2. **A partial list removes nothing.** `diff.Compute` still adds new versions, reports yank changes and clears
    `removed_at` of versions listed again. It marks no absent version as removed. Only a complete list does.
-3. **The four sources above set it** in the cases of the table. `crates`, `npm`, `pypi`, `go-proxy`, `oci`,
-   `http-json` and `http-regex` return the complete list or fail, so they do not change.
+3. **The four sources above set it** in the cases of the table. `crates`, `npm`, `pypi`, `go-proxy` and `oci`
+   return the complete list or fail. `http-json` and `http-regex` return everything the configured document
+   shows, or fail; what the document leaves out counts as removed, as
+   [generic-sources.md](../generic-sources.md) says. None of them changes.
 4. **Nothing is migrated.** A version wrongly marked removed is repaired (`returned`, no event) by the next list
    that holds it, at the latest the next daily full scan, if it is within the page bound.
 
@@ -47,19 +51,24 @@ list is taken as complete, as today.
 
 ### Positive
 
-- `previous`, `bump` and `backport` no longer depend on how many pages the last check read.
+- `backport`, and the release of a held version, no longer depend on how many pages the last check read.
 - A removal in the log or the API means that a complete list did not hold the version.
 
 ### Negative
 
 - A release deleted upstream is noticed by the daily full scan, not by the next check, for `github-release` and
   `gitlab-release` projects of more than one page.
+- A release deleted upstream during its cooldown is withheld only once a complete list has shown that it is
+  gone. If the cooldown ends before the next daily full scan, the release is emitted. Projects beyond the page
+  bound have no such protection at all.
 - A project with more releases than 10 pages hold (1,000 on GitHub) never gives a complete list. Its removals
   are never noticed, and a version beyond the bound that was wrongly marked removed before this change stays so.
   Before, such removals could not be told from the false ones.
 
 ### Open questions
 
+- Whether to look a held version up by its tag just before it is emitted. This would close the cooldown gap
+  above, for one request per held version, and is left to a later story.
 - Whether plugins need the flag. It would be an addition to the plugin contract, and the plugin track comes
   after 1.0.
 

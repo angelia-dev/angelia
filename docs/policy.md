@@ -79,6 +79,8 @@ check anyway, that watch is skipped for the check with an `ERROR` log and emits 
   the watch holds, including checks answered `304 Not Modified`:
   - **yanked** (at any check while held): dropped; it never emits, even if un-yanked later;
   - no longer listed upstream: kept and not emitted; if it is listed again it continues;
+    `github-release` and `gitlab-release` projects of more than one page notice this only at the daily full
+    scan, and projects longer than 10 pages never do ([ADR 0048](adr/0048-partial-lists-remove-nothing.md));
   - no longer allowed by the **current** policy (filters changed): dropped;
   - older than the **current** cooldown: emitted, with `cooldown_satisfied_at` = start of the age +
     cooldown. Shortening or removing the cooldown releases held versions at the next check.
