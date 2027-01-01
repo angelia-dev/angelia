@@ -56,7 +56,7 @@ Packages linked by `anthropic-sdk-go/v2` v2.27.0 (`go list -deps`), checked on 2
 | `go.opentelemetry.io/otel`, `/metric`, `/trace` | v1.33.0 | Apache-2.0 |
 | `go.opentelemetry.io/auto/sdk` | v1.1.0 | Apache-2.0 |
 | `go.yaml.in/yaml/v4` | v4.0.0-rc.2 | MIT and Apache-2.0 |
-| `golang.org/x/sync`, `golang.org/x/text` | v0.16.0, v0.27.0 | BSD-3-Clause |
+| `golang.org/x/sync`, `golang.org/x/text` | v0.21.0, v0.39.0 (GO-2026-5970 is fixed there) | BSD-3-Clause |
 
 All are on the licence list of AGENTS.md. The example repository's `go.mod` is the source of truth for later
 versions.
