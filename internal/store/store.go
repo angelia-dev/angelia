@@ -435,7 +435,7 @@ type Version struct {
 	Prerelease  bool
 	Yanked      bool
 	FirstSeenAt time.Time
-	RemovedAt   time.Time // zero: listed upstream at the last check
+	RemovedAt   time.Time // zero: not known to be removed upstream (ADR 0048)
 }
 
 // PendingRelease is a known version that a watch's policy holds back until

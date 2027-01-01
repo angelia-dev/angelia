@@ -30,7 +30,7 @@ func newChanges(s version.Scheme, known []string, fetched []source.Version, now 
 	for i, raw := range known {
 		ks[i] = store.Version{TargetID: "t", Raw: raw, FirstSeenAt: t0.Add(-time.Hour)}
 	}
-	return diff.Compute("t", ks, fetched, s, now).Changes
+	return diff.Compute("t", ks, fetched, false, s, now).Changes
 }
 
 func fetched(raws ...string) []source.Version {

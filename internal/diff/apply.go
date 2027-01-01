@@ -98,7 +98,7 @@ func Apply(ctx context.Context, tx store.Tx, in Input) (Outcome, error) {
 		if err != nil {
 			return Outcome{}, fmt.Errorf("diff: %w", err)
 		}
-		out.Result = Compute(in.TargetID, known, in.Fetched.Versions, in.Scheme, in.Now)
+		out.Result = Compute(in.TargetID, known, in.Fetched.Versions, in.Fetched.Partial, in.Scheme, in.Now)
 		if out.Usable == 0 && len(known) > 0 {
 			logger.WarnContext(ctx, "upstream listed no usable versions; known set kept", slog.Int("known", len(known)))
 		}

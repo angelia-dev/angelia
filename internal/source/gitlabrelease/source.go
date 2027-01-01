@@ -240,6 +240,9 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 		state    source.FetchState
 		upcoming int64
 		maxMs    = cur.MaxCreatedMs
+		// partial until the last page is read: an early stop, or more than
+		// maxPages pages.
+		partial = true
 	)
 	known := cur.MaxCreatedMs
 	if full {
@@ -295,8 +298,11 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 		// X-Next-Page is empty on the last page. Without the header (stripped by
 		// a proxy) fall back to a short page. An early stop needs a released
 		// entry already seen; upcoming releases say nothing about order.
-		if np, ok := res.Header["X-Next-Page"]; (ok && (len(np) == 0 || np[0] == "")) || (!ok && len(rels) < s.pageSize) ||
-			anyKnown {
+		if np, ok := res.Header["X-Next-Page"]; (ok && (len(np) == 0 || np[0] == "")) || (!ok && len(rels) < s.pageSize) {
+			partial = false
+			break
+		}
+		if anyKnown {
 			break
 		}
 	}
@@ -307,7 +313,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	if b, err := json.Marshal(next); err == nil {
 		state.Cursor = string(b)
 	}
-	return source.Result{Versions: out, State: state}, nil
+	return source.Result{Versions: out, State: state, Partial: partial}, nil
 }
 
 func (s *Source) toVersion(project string, r apiRelease) source.Version {

@@ -186,6 +186,8 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 		tags  []apiTag
 		seen  = map[string]bool{}
 		state source.FetchState
+		// partial until the last page is read: more than maxPages pages.
+		partial = true
 	)
 	for page := 1; page <= maxPages; page++ {
 		validators := netguard.Validators{}
@@ -216,6 +218,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 			tags = append(tags, tg)
 		}
 		if len(batch) < s.pageSize {
+			partial = false
 			break
 		}
 	}
@@ -262,7 +265,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	if b, err := json.Marshal(next); err == nil {
 		state.Cursor = string(b)
 	}
-	return source.Result{Versions: out, State: state}, nil
+	return source.Result{Versions: out, State: state, Partial: partial}, nil
 }
 
 // fatalLookup reports whether a date lookup error must fail List: a context

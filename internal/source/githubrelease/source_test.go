@@ -386,6 +386,9 @@ func TestStopsPaginatingAtKnownVersions(t *testing.T) {
 	if got := pages(f.records()); !slices.Equal(got, []int{1, 2, 3, 4}) {
 		t.Fatalf("initial fetch pages = %v, want [1 2 3 4] (the last one is empty)", got)
 	}
+	if first.Partial {
+		t.Error("a scan of every page is partial")
+	}
 
 	// Nothing new but the validators are gone (a pre-ADR 0046 cursor
 	// without an ETag): page 1 is all known, stop there.
@@ -397,8 +400,8 @@ func TestStopsPaginatingAtKnownVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := source.FetchState{Cursor: fmt.Sprintf(`{"max_id":%d,"full_at":%d}`, cursorMax(t, first.State), fc.FullAt)}
-	if _, err := s.List(t.Context(), valid, st); err != nil {
-		t.Fatal(err)
+	if res, err := s.List(t.Context(), valid, st); err != nil || !res.Partial {
+		t.Fatalf("known-only fetch: partial = %v, %v; want a partial list", res.Partial, err)
 	}
 	if got := pages(f.records()); !slices.Equal(got, []int{1}) {
 		t.Errorf("known-only fetch pages = %v, want [1]", got)
@@ -415,6 +418,9 @@ func TestStopsPaginatingAtKnownVersions(t *testing.T) {
 	}
 	if got := pages(f.records()); !slices.Equal(got, []int{1, 2}) {
 		t.Errorf("incremental fetch pages = %v, want [1 2] (page 3 only has known versions)", got)
+	}
+	if !res.Partial {
+		t.Error("an early stop is not partial (ADR 0048)")
 	}
 	if res.Versions[0].Raw != "v2.1.0" || cursorMax(t, res.State) != 107 {
 		t.Errorf("got first %q cursor %q, want v2.1.0 and 107", res.Versions[0].Raw, res.State.Cursor)
@@ -632,8 +638,8 @@ func TestMaxPagesCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Load() != 10 || len(res.Versions) != 10 {
-		t.Errorf("requests = %d, versions = %d, want 10 and 10", n.Load(), len(res.Versions))
+	if n.Load() != 10 || len(res.Versions) != 10 || !res.Partial {
+		t.Errorf("requests = %d, versions = %d, partial = %v; want 10, 10 and true", n.Load(), len(res.Versions), res.Partial)
 	}
 }
 
@@ -662,8 +668,8 @@ func TestFullRescanAfterAWindow(t *testing.T) {
 	if got := pages(f.records()); !slices.Equal(got, []int{1, 2, 3, 4}) || f.records()[0].IfNoneMatch != "" {
 		t.Errorf("rescan pages = %v, first request %+v", got, f.records()[0])
 	}
-	if len(res.Versions) != 5 {
-		t.Errorf("rescan returned %d versions, want 5", len(res.Versions))
+	if len(res.Versions) != 5 || res.Partial {
+		t.Errorf("rescan returned %d versions, partial = %v; want all 5", len(res.Versions), res.Partial)
 	}
 
 	// The legacy decimal cursor is read as max_id with no full scan recorded.

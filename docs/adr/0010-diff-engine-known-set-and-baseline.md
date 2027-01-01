@@ -26,8 +26,8 @@ Encoded in `internal/diff` (`Compute` and `Result.Classify` are pure, `Apply` ru
    again, `removed_at` is cleared and it is reported as `returned`, never as `new`. Without the
    column, a removal would be reported on every check. Removal detection assumes `Source.List`
    returns the **complete** list of versions; removals and returns are only logged (no event in
-   Phase 0). A `Complete` flag on `source.Result` can be added later for sources that page or
-   truncate.
+   Phase 0). Sources that page or truncate mark such a list with `source.Result.Partial`, and a
+   partial list removes nothing ([ADR 0048](0048-partial-lists-remove-nothing.md)).
 2. **A fetch without usable entries changes nothing** (no removals; a WARN when the known set is
    not empty). Usable means non-blank, without leading or trailing white space, not repeated.
    A registry glitch returning `[]` is far more likely than every version being deleted.
@@ -109,7 +109,8 @@ Encoded in `internal/diff` (`Compute` and `Result.Classify` are pure, `Apply` ru
 - Whether `release.yanked` should also fire for a version yanked before it was ever emitted, and
   whether un-yank gets an event type, is left to #112.
 - Postgres (#85) needs the same `removed_at` column in its first migration.
-- Sources that cannot list everything need the `Complete` flag before removals are trusted.
+- Resolved by [ADR 0048](0048-partial-lists-remove-nothing.md): sources that cannot list everything set
+  `source.Result.Partial`.
 
 ## Alternatives considered
 

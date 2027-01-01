@@ -68,6 +68,7 @@ type Result struct {
     Versions []Version   // raw upstream versions, newest first if known
     State    FetchState  // ETag, Last-Modified, cursor: opaque to the core
     NotModified bool
+    Partial     bool        // Versions may miss listed ones: absent versions are not removed (ADR 0048)
 }
 type Notes struct {
     Format    string            // "markdown" or "text"

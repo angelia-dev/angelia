@@ -58,7 +58,8 @@
 //
 // Release ids only grow, so a page whose releases all have an id at or below
 // max_id holds nothing new and pagination stops after it. The first page is
-// always returned in full.
+// always returned in full. A list that stops before the last page, for this
+// reason or at maxPages, is marked source.Result.Partial (ADR 0048).
 //
 // GitHub sorts releases by created_at, which is the date of the tagged commit,
 // so a release created later for an old tag can sit below a page that looks

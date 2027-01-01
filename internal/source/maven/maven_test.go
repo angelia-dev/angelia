@@ -526,6 +526,13 @@ func TestVersionCap(t *testing.T) {
 	if !strings.Contains(e.log.String(), "level=WARN") || !strings.Contains(e.log.String(), "versions=10005") {
 		t.Errorf("no WARN: %s", e.log.String())
 	}
+	if !res.Partial {
+		t.Error("a cut list is not partial (ADR 0048)")
+	}
+	e.r.setMeta(vs[:10000]...)
+	if res := e.list(t, source.FetchState{}); res.Partial {
+		t.Error("a list at the cap is partial")
+	}
 }
 
 // roundTrip serves requests in-process, so a Central base URL can be tested

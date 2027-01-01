@@ -177,6 +177,43 @@ func TestApplyIdempotent(t *testing.T) {
 	}
 }
 
+// A partial list removes nothing (ADR 0048): it adds, updates and brings
+// back versions, and only a complete list marks the absent ones.
+func TestApplyPartialListRemovesNothing(t *testing.T) {
+	s := openStore(t, store.Watch{ID: "w1", BaselineDone: true})
+	partial := func(vs ...string) source.Result {
+		res := list(vs...)
+		res.Partial = true
+		return res
+	}
+	check(t, s, list("5.0.0", "4.0.0", "3.0.0"), nil)
+
+	// 5.0.0 is the greatest version but sits below the first page: 4.0.1 is
+	// still a backport, and nothing is removed.
+	out := check(t, s, partial("4.0.1", "4.0.0!"), nil)
+	if got, want := summaries(out.Changes), []string{"new 4.0.1 prev=4.0.0 bump=patch backport", "yanked 4.0.0 yanked"}; !slices.Equal(got, want) {
+		t.Errorf("partial list: %q, want %q", got, want)
+	}
+	if out := check(t, s, partial("4.0.1", "4.0.0!"), nil); !out.IsZero() {
+		t.Errorf("same partial list again: %q", summaries(out.Changes))
+	}
+	// 5.0.0 is missing from the list above and must still count here.
+	out = check(t, s, partial("4.0.2", "4.0.1"), nil)
+	if got, want := summaries(out.Changes), []string{"new 4.0.2 prev=4.0.1 bump=patch backport"}; !slices.Equal(got, want) {
+		t.Errorf("next partial list: %q, want %q", got, want)
+	}
+
+	out = check(t, s, list("4.0.2", "4.0.1", "4.0.0!", "3.0.0"), nil)
+	if got, want := summaries(out.Changes), []string{"removed 5.0.0"}; !slices.Equal(got, want) {
+		t.Errorf("complete list: %q, want %q", got, want)
+	}
+	// A version wrongly marked removed comes back without an event.
+	out = check(t, s, partial("5.0.0"), nil)
+	if got, want := summaries(out.Changes), []string{"returned 5.0.0"}; !slices.Equal(got, want) || len(out.Watches[0].Changes) != 0 {
+		t.Errorf("partial list with a removed version: %q (%d for the watch), want %q and none", got, len(out.Watches[0].Changes), want)
+	}
+}
+
 func TestApplyRollsBackWithTheTransaction(t *testing.T) {
 	s := openStore(t, store.Watch{ID: "w1"})
 	boom := errors.New("boom")

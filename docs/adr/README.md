@@ -51,6 +51,7 @@ alternatives considered. All ADRs use the same [template](0000-template.md).
 | [0045](0045-release-notes-for-pypi-and-npm-from-the-declared-github-repository.md) | PyPI and npm events get `urls.repository`, a declared changelog and, from the GitHub release of the declared repository, notes: one request per check with new versions, exact tag match, public repositories only when a token is set, off for GitHub Enterprise | Proposed | #84 |
 | [0046](0046-github-release-change-detection.md) | The `github-release` source probes the tags listing conditionally and reads the releases listing only when a tag changed, a new tag has no release yet, or 6 hours have passed | Accepted | #228 |
 | [0047](0047-trusted-proxies-and-failed-auth-throttling.md) | Failed authentications are throttled per client address with `429`, valid credentials never are; `X-Forwarded-For` is read only from `http.trusted_proxies` | Accepted (maintainer 2026-12-31); implementation reviewed in the PR | #326 |
+| [0048](0048-partial-lists-remove-nothing.md) | A source says when its list is partial (`source.Result.Partial`), and a partial list removes no version | Accepted (maintainer 2027-01-01) | #340 |
 
 ## Process
 

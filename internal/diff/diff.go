@@ -23,8 +23,8 @@
 //   - The known set never shrinks. A version missing from a fetch with at
 //     least one usable entry is marked removed (RemovedAt) and reported once
 //     as [KindRemoved]; it emits nothing in Phase 0. If it is listed again
-//     it is reported as [KindReturned], never as new. This assumes
-//     Source.List returns the complete list.
+//     it is reported as [KindReturned], never as new. A partial list
+//     (source.Result.Partial, ADR 0048) removes nothing.
 //   - A fetch without usable entries changes nothing: it is far more often a
 //     registry glitch than every version being deleted.
 //   - Running the same check twice gives no changes the second time.
@@ -131,10 +131,12 @@ func (r Result) IsZero() bool {
 // Compute compares known, the known set of targetID, with fetched, the
 // versions a source listed. def is the source kind's default scheme: it
 // classifies Changes and fills Normalized and Prerelease of the new rows.
+// partial says that fetched may miss versions upstream still lists
+// (source.Result.Partial): no known version is then marked removed.
 // now stamps FirstSeenAt and RemovedAt. Compute does no I/O and does not
 // modify its inputs.
-func Compute(targetID string, known []store.Version, fetched []source.Version, def version.Scheme, now time.Time) Result {
-	r := detect(known, fetched, now)
+func Compute(targetID string, known []store.Version, fetched []source.Version, partial bool, def version.Scheme, now time.Time) Result {
+	r := detect(known, fetched, partial, now)
 	r.Changes, r.Fallbacks = r.Classify(def)
 	for _, c := range r.Changes {
 		if c.Kind != KindNew {
@@ -149,7 +151,7 @@ func Compute(targetID string, known []store.Version, fetched []source.Version, d
 }
 
 // detect finds the changes by raw string, without any scheme.
-func detect(known []store.Version, fetched []source.Version, now time.Time) Result {
+func detect(known []store.Version, fetched []source.Version, partial bool, now time.Time) Result {
 	r := Result{known: known}
 	byRaw := make(map[string]store.Version, len(known))
 	for _, k := range known {
@@ -176,7 +178,7 @@ func detect(known []store.Version, fetched []source.Version, now time.Time) Resu
 		r.Changes = append(r.Changes, Change{Kind: KindNew, Raw: f.Raw, Upstream: f, Yanked: f.Yanked, order: i})
 	}
 	r.Usable = len(seen)
-	if r.Usable == 0 { // no usable entry: remove nothing
+	if r.Usable == 0 || partial { // no usable entry, or not the whole list: remove nothing
 		return r
 	}
 	for _, k := range known {
