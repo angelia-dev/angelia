@@ -303,7 +303,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	if rel.notModified {
 		return source.Result{NotModified: true, State: state}, nil
 	}
-	return source.Result{Versions: rel.versions, State: state}, nil
+	return source.Result{Versions: rel.versions, State: state, Partial: !rel.complete}, nil
 }
 
 // trimPending drops the oldest entries (then by name) beyond maxPending.
@@ -347,6 +347,7 @@ type releasesRead struct {
 	versions    []source.Version
 	maxID       int64
 	seen        map[string]bool // tag names of the published releases decoded
+	complete    bool            // the last page of the listing was read
 }
 
 // readReleases reads the releases listing: page 1 conditionally with the
@@ -402,7 +403,11 @@ func (s *Source) readReleases(ctx context.Context, owner, name string, cur curso
 			out.seen[r.TagName] = true
 			out.versions = append(out.versions, toVersion(r))
 		}
-		if len(rels) < s.pageSize || (known > 0 && allKnown) {
+		if len(rels) < s.pageSize {
+			out.complete = true
+			break
+		}
+		if known > 0 && allKnown {
 			break
 		}
 	}

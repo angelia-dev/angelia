@@ -213,7 +213,7 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	if res.NotModified {
 		return source.Result{State: state, NotModified: true}, nil
 	}
-	raws, err := s.parse(ctx, pkg, group, artifact, res.Body)
+	raws, cut, err := s.parse(ctx, pkg, group, artifact, res.Body)
 	if err != nil {
 		return source.Result{}, err
 	}
@@ -256,24 +256,25 @@ func (s *Source) List(ctx context.Context, t source.Target, st source.FetchState
 	if b, err := json.Marshal(cursor{Versions: names}); err == nil {
 		state.Cursor = string(b)
 	}
-	return source.Result{Versions: out, State: state}, nil
+	return source.Result{Versions: out, State: state, Partial: cut}, nil
 }
 
 // parse decodes the metadata and returns its valid versions, deduplicated,
-// sorted newest first by the maven scheme, ties by raw string.
-func (s *Source) parse(ctx context.Context, pkg, group, artifact string, body []byte) ([]string, error) {
+// sorted newest first by the maven scheme, ties by raw string. cut is true
+// when more than maxVersions were listed and the oldest were dropped.
+func (s *Source) parse(ctx context.Context, pkg, group, artifact string, body []byte) (versions []string, cut bool, err error) {
 	d := xml.NewDecoder(bytes.NewReader(body))
 	d.Strict = true
 	d.CharsetReader = charsetReader
 	var m metadata
 	if err := d.Decode(&m); err != nil {
-		return nil, fmt.Errorf("maven: decode metadata of %s: %w", pkg, err)
+		return nil, false, fmt.Errorf("maven: decode metadata of %s: %w", pkg, err)
 	}
 	if m.GroupID != nil && strings.TrimSpace(*m.GroupID) != group {
-		return nil, fmt.Errorf("maven: metadata of %s names groupId %q", pkg, version.Truncate(strings.TrimSpace(*m.GroupID), 64))
+		return nil, false, fmt.Errorf("maven: metadata of %s names groupId %q", pkg, version.Truncate(strings.TrimSpace(*m.GroupID), 64))
 	}
 	if m.ArtifactID != nil && strings.TrimSpace(*m.ArtifactID) != artifact {
-		return nil, fmt.Errorf("maven: metadata of %s names artifactId %q", pkg, version.Truncate(strings.TrimSpace(*m.ArtifactID), 64))
+		return nil, false, fmt.Errorf("maven: metadata of %s names artifactId %q", pkg, version.Truncate(strings.TrimSpace(*m.ArtifactID), 64))
 	}
 	seen := make(map[string]bool, len(m.Versions))
 	parsed := make([]mversion.Version, 0, len(m.Versions))
@@ -306,7 +307,7 @@ func (s *Source) parse(ctx context.Context, pkg, group, artifact string, body []
 		// The metadata lists versions in deploy order: keep the last ones.
 		s.log.WarnContext(ctx, "maven: too many versions, keeping the newest by metadata order",
 			"package", pkg, "versions", n, "kept", maxVersions)
-		parsed = parsed[n-maxVersions:]
+		parsed, cut = parsed[n-maxVersions:], true
 	}
 	slices.SortFunc(parsed, func(a, b mversion.Version) int {
 		if c := mversion.Compare(b, a); c != 0 {
@@ -318,7 +319,7 @@ func (s *Source) parse(ctx context.Context, pkg, group, artifact string, body []
 	for i, v := range parsed {
 		out[i] = v.String()
 	}
-	return out, nil
+	return out, cut, nil
 }
 
 // validVersion accepts a version string that is safe as a path segment of

@@ -291,7 +291,7 @@ func TestCompute(t *testing.T) {
 				scheme = semverFB
 			}
 			knownCopy := slices.Clone(tt.known)
-			r := Compute("t", tt.known, tt.fetched, scheme, t1)
+			r := Compute("t", tt.known, tt.fetched, false, scheme, t1)
 			if got := summaries(r.Changes); !slices.Equal(got, tt.want) {
 				t.Errorf("changes:\n got %q\nwant %q", got, tt.want)
 			}
@@ -351,9 +351,9 @@ func TestComputeIdempotent(t *testing.T) {
 	scheme := schemes.WithFallback(semver.Scheme{}, nil)
 	var set []store.Version
 	for i, in := range inputs {
-		r := Compute("t", set, in, scheme, t0.Add(time.Duration(i)*time.Minute))
+		r := Compute("t", set, in, false, scheme, t0.Add(time.Duration(i)*time.Minute))
 		set = applyResult(set, r)
-		if again := Compute("t", set, in, scheme, t1); !again.IsZero() {
+		if again := Compute("t", set, in, false, scheme, t1); !again.IsZero() {
 			t.Fatalf("input %d: second run changed %q", i, summaries(again.Changes))
 		}
 	}
@@ -369,7 +369,7 @@ func TestComputeDetails(t *testing.T) {
 		{Raw: "1.0-RC1"},
 		{Raw: "weird tag"},
 	}
-	r := Compute("t", nil, in, scheme, t0)
+	r := Compute("t", nil, in, false, scheme, t0)
 	byRaw := map[string]Change{}
 	for _, c := range r.Changes {
 		byRaw[c.Raw] = c
@@ -400,16 +400,16 @@ func TestComputeDetails(t *testing.T) {
 	}
 
 	// Raw strings no engine can store as text are skipped, not added.
-	if r := Compute("t", nil, fetched("1.0.0", "1.1.0\x00", "1.2.0\xff"), semver.Scheme{}, t0); r.Skipped != 2 || len(r.Add) != 1 ||
+	if r := Compute("t", nil, fetched("1.0.0", "1.1.0\x00", "1.2.0\xff"), false, semver.Scheme{}, t0); r.Skipped != 2 || len(r.Add) != 1 ||
 		r.Add[0].Raw != "1.0.0" || r.Usable != 1 {
 		t.Errorf("NUL or invalid UTF-8: %+v", r)
 	}
 	// A lexical primary reports no fallbacks.
-	if r := Compute("t", nil, fetched("a", "b"), lexical.Scheme{}, t0); len(r.Fallbacks) != 0 || len(r.Add) != 2 {
+	if r := Compute("t", nil, fetched("a", "b"), false, lexical.Scheme{}, t0); len(r.Fallbacks) != 0 || len(r.Add) != 2 {
 		t.Errorf("lexical: %+v", r)
 	}
 	// A scheme without fallback still orders what it cannot parse lexically.
-	if r := Compute("t", known("1.0.0"), fetched("1.0.0", "nope", "1.1.0"), semver.Scheme{}, t0); r.Skipped != 0 || len(r.Add) != 2 ||
+	if r := Compute("t", known("1.0.0"), fetched("1.0.0", "nope", "1.1.0"), false, semver.Scheme{}, t0); r.Skipped != 0 || len(r.Add) != 2 ||
 		!slices.Equal(r.Fallbacks, []string{"nope"}) || r.Usable != 3 {
 		t.Errorf("strict: %+v", r)
 	}

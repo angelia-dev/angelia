@@ -440,8 +440,8 @@ func TestSkipsBadSHAAndEmptyNames(t *testing.T) {
 func TestPagination(t *testing.T) {
 	f := newFake(t, "")
 	s := newSource(t, f, githubtag.WithPageSize(2))
-	if _, err := s.List(t.Context(), valid, source.FetchState{}); err != nil {
-		t.Fatal(err)
+	if res, err := s.List(t.Context(), valid, source.FetchState{}); err != nil || res.Partial {
+		t.Fatalf("partial = %v, %v; want the complete list", res.Partial, err)
 	}
 	var pages []int
 	for _, r := range f.tagRequests() {
@@ -468,8 +468,8 @@ func TestMaxPagesCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Load() != 10 || len(res.Versions) != 10 {
-		t.Errorf("requests = %d, versions = %d, want 10 and 10", n.Load(), len(res.Versions))
+	if n.Load() != 10 || len(res.Versions) != 10 || !res.Partial {
+		t.Errorf("requests = %d, versions = %d, partial = %v; want 10, 10 and true", n.Load(), len(res.Versions), res.Partial)
 	}
 }
 

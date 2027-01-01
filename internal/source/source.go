@@ -95,6 +95,11 @@ type Result struct {
 	State FetchState
 	// NotModified is true when the upstream confirmed nothing changed.
 	NotModified bool
+	// Partial is true when Versions may miss versions that upstream still
+	// lists: the source stopped paging at versions it already knew, or hit a
+	// bound. The core then adds and updates versions, but takes no absent
+	// version as removed (ADR 0048). Leave it false for a complete list.
+	Partial bool
 }
 
 // Version is one raw upstream version.

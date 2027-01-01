@@ -540,6 +540,9 @@ func TestPaginationAndNotModified(t *testing.T) {
 	if got := pages(f.records()); !slices.Equal(got, []int{1, 2, 3}) {
 		t.Fatalf("pages = %v, want [1 2 3] (X-Next-Page is empty on the last)", got)
 	}
+	if first.Partial {
+		t.Error("a scan of every page is partial")
+	}
 	f.reset()
 	second, err := s.List(t.Context(), valid, first.State)
 	if err != nil {
@@ -653,8 +656,8 @@ func TestMaxPagesCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Load() != 10 || len(res.Versions) != 10 {
-		t.Errorf("requests = %d, versions = %d, want 10 and 10", n.Load(), len(res.Versions))
+	if n.Load() != 10 || len(res.Versions) != 10 || !res.Partial {
+		t.Errorf("requests = %d, versions = %d, partial = %v; want 10, 10 and true", n.Load(), len(res.Versions), res.Partial)
 	}
 }
 
@@ -759,6 +762,9 @@ func TestETagChangeStopsAtKnownReleases(t *testing.T) {
 	if got := pages(f.records()); !slices.Equal(got, []int{1}) {
 		t.Errorf("pages = %v, want only [1]", got)
 	}
+	if !res.Partial {
+		t.Error("an early stop is not partial (ADR 0048)")
+	}
 	var raws []string
 	for _, v := range res.Versions {
 		raws = append(raws, v.Raw)
@@ -773,8 +779,8 @@ func TestETagChangeStopsAtKnownReleases(t *testing.T) {
 	// The daily full scan ignores the early stop.
 	f.reset()
 	now = now.Add(25 * time.Hour)
-	if res, err = s.List(t.Context(), valid, res.State); err != nil || res.NotModified || len(res.Versions) != 6 {
-		t.Fatalf("full scan: %d versions, %v", len(res.Versions), err)
+	if res, err = s.List(t.Context(), valid, res.State); err != nil || res.NotModified || len(res.Versions) != 6 || res.Partial {
+		t.Fatalf("full scan: %d versions, partial = %v, %v", len(res.Versions), res.Partial, err)
 	}
 	if got := pages(f.records()); !slices.Equal(got, []int{1, 2, 3}) {
 		t.Errorf("full scan pages = %v, want [1 2 3]", got)
