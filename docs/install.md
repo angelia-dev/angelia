@@ -22,6 +22,9 @@ These work without a token: `/healthz`, `/readyz` and `/metrics` (on the listen 
 `angelia token create --local`, `angelia version`, and push delivery configured from the watch file. To change what
 is watched, edit the watch file and restart the process, or use the API with a token.
 
+**New in 0.4.1:** a bug fix. Watches of projects with more than one page of releases no longer mark older versions as
+removed by mistake ([ADR 0048](adr/0048-partial-lists-remove-nothing.md)). Upgrading from 0.4.0 changes only the image.
+
 **New in 0.4.0** (since v0.3.0):
 
 - GitHub release watches spend far fewer API requests: each check asks for the repository's tags with a conditional
@@ -90,7 +93,7 @@ Each [GitHub release](https://github.com/angelia-dev/angelia/releases) has one a
 `checksums.txt`, its cosign bundle `checksums.txt.sigstore.json`, and SBOMs. The binary is static: nothing else to install.
 
 ```sh
-TAG=v0.4.0
+TAG=v0.4.1
 VERSION=${TAG#v}
 BASE=https://github.com/angelia-dev/angelia/releases/download/$TAG
 curl -fsSLO "$BASE/angelia_${VERSION}_linux_amd64.tar.gz"
@@ -240,7 +243,7 @@ volume (`sqlite/`), and a stack with Postgres (`full/`).
 cd deploy/compose/sqlite
 # The first admin token (section 4), made once with the image itself. The container user is uid 65532,
 # not you, so it must be able to read the file: a mode of 0644 is accepted with a warning in the log.
-docker run --rm ghcr.io/angelia-dev/angelia:0.4.0 token generate > bootstrap-token && chmod 0644 bootstrap-token
+docker run --rm ghcr.io/angelia-dev/angelia:0.4.1 token generate > bootstrap-token && chmod 0644 bootstrap-token
 docker compose up -d
 docker compose ps                 # "healthy" after the first probe
 ```
@@ -255,7 +258,7 @@ export it before `docker compose up`.
 Notes:
 
 - The image is public: pulling it needs no login.
-- The compose files pin `0.4.0`. Postgres needs `0.2.0` or newer, the admin UI `0.3.0`.
+- The compose files pin `0.4.1`. Postgres needs `0.2.0` or newer, the admin UI `0.3.0`.
 - To verify the image, see [operations/release.md](operations/release.md#verify-a-release); for production, deploy by
   digest after verifying it.
 - The port is published on `127.0.0.1` only. Put a reverse proxy in front before you expose it.
