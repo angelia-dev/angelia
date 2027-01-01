@@ -212,7 +212,7 @@ services:
 
 The `ui` keys are in `angelia.yaml`, which is already mounted. Give it `public_url` and the `ui` section of
 [examples/admin-ui.yaml](../examples/admin-ui.yaml). The secret is in the container's environment, so
-`docker inspect` shows it to anyone who can run it. The UI needs `0.3.0` or newer (the compose files pin `0.4.0`); `0.2.0` has no admin UI and rejects
+`docker inspect` shows it to anyone who can run it. The UI needs `0.3.0` or newer (the compose files pin `0.4.1`); `0.2.0` has no admin UI and rejects
 the `ui:` key. See [deploy/compose/README.md](../deploy/compose/README.md) for the tag.
 
 ### Coolify
