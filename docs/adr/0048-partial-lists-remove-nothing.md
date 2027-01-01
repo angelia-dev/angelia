@@ -1,6 +1,6 @@
 # ADR 0048: A source says when its list is partial, and a partial list removes nothing
 
-- **Status:** Proposed
+- **Status:** Accepted (2027-01-01, maintainer approved the merge of the PR for #340)
 - **Date:** 2027-01-01
 - **Story:** angelia-dev/angelia#340
 
