@@ -53,6 +53,13 @@ before it calls a write tool. A `write` token cannot add a watch of `http-json` 
 URL the watch chooses and need `admin` ([generic-sources.md](generic-sources.md)); do not give an agent an admin
 token for that.
 
+## Example agent
+
+[angelia-dev/agent-example](https://github.com/angelia-dev/agent-example) is a small program that uses these
+tools without a public endpoint. It reads new releases with a named consumer, asks Claude for the changes and
+opens a draft pull request. It acknowledges each event only after that. Its design is
+[ADR 0032](adr/0032-example-agent-repository.md).
+
 ## Client setup
 
 ### stdio: `angelia mcp`
